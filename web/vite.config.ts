@@ -20,7 +20,7 @@ function copy404(): Plugin {
 
 export default defineConfig({
   plugins: [react(), copy404()],
-  base: '/qrprint/',
+  base: './',
   server: { host: '0.0.0.0', port: 3000 },
   preview: { host: '0.0.0.0', port: 4173 },
 })
