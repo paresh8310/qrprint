@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { adminCall, errorText, type Shop } from '../lib/api'
+import { shopLink } from '../supabase'
+
+type Creds = { username: string; password: string }
 
 const ADMIN_KEY = 'qrprint_admin'
 
@@ -155,7 +158,7 @@ export default function Admin() {
                 required
               />
             </div>
-            <div classField">
+            <div className="field">
               <label htmlFor="admin-pass">Admin password</label>
               <input
                 id="admin-pass"
@@ -238,7 +241,7 @@ export default function Admin() {
         <section className="card">
           <h2>All shops</h2>
           {shops.length === 0 ? (
-            <p className="muted">No shops yet.
+            <p className="muted">No shops yet.</p>
           ) : (
             <ul className="order-list">
               {shops.map((shop) => (
@@ -253,7 +256,7 @@ export default function Admin() {
                     {[shop.address, shop.city].filter(Boolean).join(', ') || 'No address'}
                   </div>
                   <div className="order-meta">Login: {shop.login}</div>
-                  <div className="order-meta link-text">Shop link: {`${window.location.origin}${import.meta.env.BASE_URL.replace(/^\.\/|\/$/g, '')}#/shop/${shop.id}`}</div>
+                  <div className="order-meta link-text">Shop link: {shopLink(shop.id)}</div>
 
                   {resetId === shop.id ? (
                     <div className="order-actions">
