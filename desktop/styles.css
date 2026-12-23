@@ -238,7 +238,7 @@ button.secondary:hover {
   text-transform: capitalize;
 }
 
-.badge.paid {
+.badge.waiting {
   background: #fffaeb;
   color: var(--amber);
 }
@@ -253,9 +253,15 @@ button.secondary:hover {
   color: var(--green);
 }
 
+.badge.denied,
 .badge.failed {
   background: #fef3f2;
   color: var(--red);
+}
+
+.badge.expired {
+  background: #f1f4f3;
+  color: var(--muted);
 }
 
 .log {
