@@ -85,7 +85,7 @@ Open the shop QR link (or scan the counter QR). The form asks for name, file (PD
 
 ```bash
 cd web
-npm ci
+npm install
 npm run dev       # http://localhost:3000/qrprint/
 npm run build     # tsc --noEmit + vite build -> web/dist
 npm run preview   # serves web/dist at http://localhost:4173/qrprint/
