@@ -80,8 +80,8 @@ async function printWithDialog(filePath, order, config) {
     await wait(1500)
     if (win.isDestroyed()) return { ok: false, cancelled: true }
 
-    // Windows attaches the system print dialog to the printed window.
-    if (process.platform === 'win32') {
+    // Windows and Mac attach the system print dialog to the printed window.
+    if (process.platform === 'win32' || process.platform === 'darwin') {
       win.show()
       win.focus()
     }
