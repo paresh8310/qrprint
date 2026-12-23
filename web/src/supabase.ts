@@ -14,5 +14,7 @@ export const BUCKET = 'print-files'
 export const MAX_FILE_BYTES = 10 * 1024 * 1024
 
 // Permanent link for a shop. The QR code encodes only this link.
-export const shopLink = (shopId: string) =>
-  `${window.location.origin}${import.meta.env.BASE_URL.replace(/^\.\/|\/$/g, '')}#/shop/${shopId}`
+export const shopLink = (shopId: string) => {
+  const base = window.location.pathname.replace(/\/index\.html$/, '').replace(/\/$/, '')
+  return `${window.location.origin}${base}/#/shop/${shopId}`
+}
