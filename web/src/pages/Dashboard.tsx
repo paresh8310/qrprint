@@ -119,7 +119,7 @@ export default function Dashboard() {
     try {
       const ok = await approveOrder(o.id)
       if (!ok) throw new Error('This order changed. Refresh and try again.')
-      setNotice(`Order #${o.order_no} approved. The desktop app will print it.`)
+      setNotice(`Order #${o.order_no} approved. Confirm the print in the dialog on the shop computer.`)
       await refresh()
     } catch (err) {
       setError(errorText(err))

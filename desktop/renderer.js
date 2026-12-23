@@ -141,7 +141,7 @@ async function init() {
   await loadPrinters(saved.printerName || '')
   if (state.running) {
     setPill(true)
-    showSetup('Running. Approved orders print by themselves.', 'ok')
+    showSetup('Running. Approved orders open the print dialog here.', 'ok')
   }
 }
 

@@ -3,9 +3,9 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { OrderWorker } = require('./lib/worker')
 const rest = require('./lib/supabase-rest')
-const { printFile } = require('./lib/electron-print')
+const { printWithDialog } = require('./lib/electron-print')
 
-const POLL_MS = 3000
+const POLL_MS = 1500
 
 let mainWindow = null
 let configPath = ''
@@ -71,7 +71,7 @@ function startLoop() {
     send('status', { running: false })
     return
   }
-  worker = new OrderWorker(config, printFile, log)
+  worker = new OrderWorker(config, printWithDialog, log)
   timer = setInterval(() => {
     runTick()
   }, POLL_MS)
@@ -85,7 +85,8 @@ async function runTick() {
   try {
     const results = await worker.tick()
     for (const r of results) {
-      if (r.ok) log(`Order #${r.order.order_no} printed (${r.order.file_name})`)
+      if (r.ok) log(`Order #${r.order.order_no} sent to the printer (${r.order.file_name})`)
+      else if (r.cancelled) log(`Order #${r.order.order_no} cancelled in the print dialog. Marked denied.`)
       else log(`Order #${r.order.order_no} failed: ${r.error}`)
     }
     const token = await worker.token()

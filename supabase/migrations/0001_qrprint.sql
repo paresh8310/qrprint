@@ -159,15 +159,21 @@ begin
 end;
 $$;
 
-create or replace function public.finish_order(p_order_id uuid, p_ok boolean, p_error text default null)
+-- p_result: 'printed' after the print dialog succeeds, 'cancelled' when the
+-- shop closes the dialog without printing (stored as denied), 'failed' on error.
+create or replace function public.finish_order(p_order_id uuid, p_result text, p_error text default null)
 returns boolean
 language plpgsql volatile security definer set search_path = '' as $$
 declare v_count integer;
 begin
+  if p_result is null or p_result not in ('printed', 'cancelled', 'failed') then
+    raise exception 'Invalid print result.' using errcode = 'P0001';
+  end if;
   update public.orders o
-  set status = case when p_ok then 'printed' else 'failed' end,
-      printed_at = case when p_ok then now() else null end,
-      error = case when p_ok then null else left(coalesce(p_error, 'Print failed'), 500) end
+  set status = case p_result when 'printed' then 'printed' when 'cancelled' then 'denied' else 'failed' end,
+      printed_at = case when p_result = 'printed' then now() else null end,
+      denied_at = case when p_result = 'cancelled' then now() else denied_at end,
+      error = case when p_result = 'failed' then left(coalesce(p_error, 'Print failed'), 500) else null end
   where o.id = p_order_id and o.status = 'printing' and o.claimed_at is not null
     and exists (select 1 from public.shops s where s.id = o.shop_id and s.owner_id = auth.uid() and s.active);
   get diagnostics v_count = row_count;
@@ -216,7 +222,7 @@ revoke all on function public.get_order(uuid) from public;
 revoke all on function public.approve_order(uuid) from public;
 revoke all on function public.deny_order(uuid) from public;
 revoke all on function public.claim_order() from public;
-revoke all on function public.finish_order(uuid, boolean, text) from public;
+revoke all on function public.finish_order(uuid, text, text) from public;
 revoke all on function public.mark_file_deleted(uuid) from public;
 
 grant execute on function public.shop_is_active(text) to anon, authenticated;
@@ -227,7 +233,7 @@ grant execute on function public.get_order(uuid) to anon, authenticated;
 grant execute on function public.approve_order(uuid) to authenticated;
 grant execute on function public.deny_order(uuid) to authenticated;
 grant execute on function public.claim_order() to authenticated;
-grant execute on function public.finish_order(uuid, boolean, text) to authenticated;
+grant execute on function public.finish_order(uuid, text, text) to authenticated;
 grant execute on function public.mark_file_deleted(uuid) to authenticated;
 
 -- Private storage bucket -----------------------------------------------------
