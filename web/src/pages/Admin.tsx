@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { adminCall, errorText, type Shop } from '../lib/api'
 
-type Creds = { username: string; password: string }
 const ADMIN_KEY = 'qrprint_admin'
 
 function savedCreds(): Creds | null {
@@ -11,7 +10,6 @@ function savedCreds(): Creds | null {
     return null
   }
 }
-
 export default function Admin() {
   const [creds, setCreds] = useState<Creds | null>(savedCreds)
   const [username, setUsername] = useState('')
@@ -240,7 +238,7 @@ export default function Admin() {
         <section className="card">
           <h2>All shops</h2>
           {shops.length === 0 ? (
-            <p className="muted">No shops yet.</p>
+            <p className="muted">No shops yet.
           ) : (
             <ul className="order-list">
               {shops.map((shop) => (
@@ -255,7 +253,7 @@ export default function Admin() {
                     {[shop.address, shop.city].filter(Boolean).join(', ') || 'No address'}
                   </div>
                   <div className="order-meta">Login: {shop.login}</div>
-                  <div className="order-meta link-text">Shop link: {`${window.location.origin}${import.meta.env.BASE_URL}#/shop/${shop.id}`}</div>
+                  <div className="order-meta link-text">Shop link: {`${window.location.origin}${import.meta.env.BASE_URL.replace(/\/$/, '')}#/shop/${shop.id}`}</div>
 
                   {resetId === shop.id ? (
                     <div className="order-actions">
