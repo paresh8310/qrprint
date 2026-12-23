@@ -8,6 +8,11 @@ if (!url || !key) {
 }
 
 export const supabase = createClient(url, key)
-export const DEMO_SHOP_ID = (import.meta.env.VITE_SHOP_ID as string | undefined) ?? ''
+export const SUPABASE_URL = url
+export const SUPABASE_KEY = key
 export const BUCKET = 'print-files'
 export const MAX_FILE_BYTES = 10 * 1024 * 1024
+
+// Permanent link for a shop. The QR code encodes only this link.
+export const shopLink = (shopId: string) =>
+  `${window.location.origin}${import.meta.env.BASE_URL}#/shop/${shopId}`

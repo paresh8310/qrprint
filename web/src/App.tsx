@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
 import Home from './pages/Home'
+import Login from './pages/Login'
+import Dashboard from './pages/Dashboard'
+import Admin from './pages/Admin'
 import Shop from './pages/Shop'
-import Owner from './pages/Owner'
 
 function currentHash(): string {
   return window.location.hash.replace(/^#/, '') || '/'
@@ -16,19 +18,13 @@ export default function App() {
     return () => window.removeEventListener('hashchange', onChange)
   }, [])
 
-  const [path, query = ''] = hash.split('?')
-  const params = new URLSearchParams(query)
+  const path = hash.split('?')[0]
 
   if (path.startsWith('/shop/')) {
     return <Shop shopId={decodeURIComponent(path.slice('/shop/'.length))} />
   }
-  if (path === '/owner') {
-    return (
-      <Owner
-        initialShopId={params.get('shop') ?? ''}
-        initialKey={params.get('key') ?? ''}
-      />
-    )
-  }
+  if (path === '/login') return <Login />
+  if (path === '/dashboard') return <Dashboard />
+  if (path === '/admin') return <Admin />
   return <Home />
 }
