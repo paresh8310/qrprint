@@ -2,7 +2,7 @@ const { app, BrowserWindow, ipcMain } = require('electron')
 const fs = require('node:fs')
 const path = require('node:path')
 const { OrderWorker } = require('./lib/worker')
-const { rpc } = require('./lib/supabase-rest')
+const rest = require('./lib/supabase-rest')
 const { printFile } = require('./lib/electron-print')
 
 const POLL_MS = 3000
@@ -34,19 +34,23 @@ function loadConfig() {
   }
 }
 
-function saveConfig(next) {
-  const clean = {
+function cleanConfig(next) {
+  return {
     supabaseUrl: String(next.supabaseUrl || '').trim().replace(/\/+$/, ''),
     anonKey: String(next.anonKey || '').trim(),
-    shopId: String(next.shopId || '').trim(),
-    deviceKey: String(next.deviceKey || '').trim(),
+    login: String(next.login || '').trim(),
+    password: String(next.password || ''),
     printerName: String(next.printerName || '').trim(),
     dryRun: Boolean(next.dryRun),
   }
-  if (!/^https:\/\//.test(clean.supabaseUrl)) throw new Error('Supabase URL must start with https://')
+}
+
+function saveConfig(next) {
+  const clean = cleanConfig(next)
+  if (!/^https:\/\//.test(clean.supabaseUrl)) throw new Error('Server URL must start with https://')
   if (!clean.anonKey) throw new Error('Publishable key is required.')
-  if (!clean.shopId) throw new Error('Shop ID is required.')
-  if (clean.deviceKey.length < 16) throw new Error('Device key is too short.')
+  if (!clean.login) throw new Error('Shop login is required.')
+  if (clean.password.length < 6) throw new Error('Shop password is too short.')
   fs.mkdirSync(path.dirname(configPath), { recursive: true })
   fs.writeFileSync(configPath, JSON.stringify(clean, null, 2), { mode: 0o600 })
   config = clean
@@ -75,24 +79,17 @@ function startLoop() {
   runTick()
 }
 
-async function fetchOrders() {
-  const list = await rpc(config, 'print_owner_list_orders', {
-    p_shop_id: config.shopId,
-    p_device_key: config.deviceKey,
-  })
-  send('orders', Array.isArray(list) ? list : [])
-}
-
 async function runTick() {
   if (tickBusy || !worker || !config) return
   tickBusy = true
   try {
     const results = await worker.tick()
     for (const r of results) {
-      if (r.ok) log(`Sent order #${r.order.order_no} to the printer (${r.order.file_name})`)
+      if (r.ok) log(`Order #${r.order.order_no} printed (${r.order.file_name})`)
       else log(`Order #${r.order.order_no} failed: ${r.error}`)
     }
-    await fetchOrders()
+    const token = await worker.token()
+    send('orders', await rest.listOrders(config, token))
     send('status', { running: true })
   } catch (e) {
     const message = e && e.message ? e.message : String(e)
@@ -153,18 +150,12 @@ ipcMain.handle('list-printers', async () => {
 
 ipcMain.handle('test-connection', async (_event, cfg) => {
   try {
-    const list = await rpc(
-      {
-        supabaseUrl: String(cfg.supabaseUrl || '').trim(),
-        anonKey: String(cfg.anonKey || '').trim(),
-      },
-      'print_owner_list_orders',
-      {
-        p_shop_id: String(cfg.shopId || '').trim(),
-        p_device_key: String(cfg.deviceKey || '').trim(),
-      },
-    )
-    return { ok: true, count: Array.isArray(list) ? list.length : 0 }
+    const clean = cleanConfig(cfg)
+    const session = await rest.signIn(clean)
+    const shop = await rest.getOwnShop(clean, session.token)
+    if (!shop) return { ok: false, error: 'No shop is linked to this login.' }
+    if (!shop.active) return { ok: false, error: 'This shop is switched off.' }
+    return { ok: true, name: shop.name }
   } catch (e) {
     return { ok: false, error: e.message || String(e) }
   }
