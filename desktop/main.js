@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain } = require('electron')
+const { app, BrowserWindow, ipcMain, Menu } = require('electron')
 const fs = require('node:fs')
 const path = require('node:path')
 const { OrderWorker } = require('./lib/worker')
@@ -167,6 +167,39 @@ ipcMain.handle('refresh', async () => {
   return { ok: true }
 })
 
+const isMac = process.platform === 'darwin'
+
+const menuTemplate = isMac ? [
+  {
+    label: app.name,
+    submenu: [
+      { role: 'about' },
+      { type: 'separator' },
+      { role: 'services' },
+      { type: 'separator' },
+      { role: 'hide' },
+      { role: 'hideothers' },
+      { type: 'separator' },
+      { role: 'closeall' },
+      { type: 'separator' },
+      {
+        label: 'Quit',
+        accelerator: 'Cmd+Q',
+        click: () => app.quit()
+      }
+    ]
+  }
+] : [
+  {
+    label: 'File',
+    submenu: [
+      { role: 'quit' }
+    ]
+  }
+]
+
+Menu.setMenu(isMac ? Menu.buildFromTemplate(menuTemplate) : null)
+
 app.whenReady().then(() => {
   configPath = path.join(app.getPath('userData'), 'config.json')
   loadConfig()
@@ -178,7 +211,7 @@ app.whenReady().then(() => {
 
 app.on('window-all-closed', () => {
   stopLoop()
-  if (process.platform !== 'darwin') app.quit()
+  if (!isMac) app.quit()
 })
 
 app.on('before-quit', () => {
