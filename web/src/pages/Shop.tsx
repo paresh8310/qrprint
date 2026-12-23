@@ -2,13 +2,12 @@ import { useEffect, useState, type ChangeEvent } from 'react'
 import { PDFDocument } from 'pdf-lib'
 import { BUCKET, MAX_FILE_BYTES, supabase } from '../supabase'
 import {
-  formatRupees,
-  getOrderStatus,
+  createOrder,
+  errorText,
+  getOrder,
   getShop,
-  rpcErrorMessage,
-  type CreatedOrder,
   type OrderStatus,
-  type ShopInfo,
+  type ShopPublic,
 } from '../lib/api'
 
 const MIME_BY_EXT: Record<string, string> = {
@@ -18,36 +17,53 @@ const MIME_BY_EXT: Record<string, string> = {
   jpeg: 'image/jpeg',
 }
 
-type Stage = 'form' | 'paying' | 'uploading' | 'done'
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+type Stage = 'form' | 'sending' | 'sent'
+
+type SavedOrder = {
+  id: string
+  orderNo: number
+  customerName: string
+  fileName: string
+  pages: number
+  copies: number
+  colorMode: 'bw' | 'color'
+  sides: 'single' | 'duplex'
+}
+
+function savedKey(shopId: string): string {
+  return `qrprint_order_${shopId}`
+}
+
+function loadSaved(shopId: string): SavedOrder | null {
+  try {
+    return JSON.parse(sessionStorage.getItem(savedKey(shopId)) || 'null') as SavedOrder | null
+  } catch {
+    return null
+  }
+}
 
 function extOf(name: string): string {
   const dot = name.lastIndexOf('.')
   return dot >= 0 ? name.slice(dot + 1).toLowerCase() : ''
 }
 
-function wait(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms))
-}
-
-function statusTitle(status: OrderStatus): string {
-  if (status === 'printed') return 'Printed. Collect your pages.'
-  if (status === 'printing') return 'Printing now...'
-  if (status === 'failed') return 'Print failed. Show this order to the shop.'
-  return 'Payment done. Waiting for the shop to print.'
-}
-
-function statusHint(status: OrderStatus): string {
-  if (status === 'printed') return 'Your file is on the printer tray at the counter.'
-  if (status === 'printing') return 'Please wait near the printer.'
-  if (status === 'failed') return 'Ask the shop staff to check the printer, then retry this order.'
-  return 'The shop computer picks up the job in a few seconds.'
+function statusLine(status: OrderStatus): string {
+  if (status === 'printing') return 'Printing your file.'
+  if (status === 'printed') return 'Ready. Collect your pages at the counter.'
+  if (status === 'denied') return 'Denied by the shop.'
+  if (status === 'failed') return 'Print failed. Please ask the shop.'
+  if (status === 'expired') return 'Order expired. Please ask the shop.'
+  return 'Waiting for the shop.'
 }
 
 export default function Shop({ shopId }: { shopId: string }) {
-  const [shop, setShop] = useState<ShopInfo | null>(null)
-  const [shopError, setShopError] = useState('')
+  const [shop, setShop] = useState<ShopPublic | null>(null)
   const [loadingShop, setLoadingShop] = useState(true)
 
+  const [customerName, setCustomerName] = useState('')
+  const [fileName, setFileName] = useState('')
   const [file, setFile] = useState<File | null>(null)
   const [mime, setMime] = useState('')
   const [pages, setPages] = useState(0)
@@ -58,20 +74,35 @@ export default function Shop({ shopId }: { shopId: string }) {
   const [stage, setStage] = useState<Stage>('form')
   const [error, setError] = useState('')
   const [fileError, setFileError] = useState('')
-  const [order, setOrder] = useState<CreatedOrder | null>(null)
-  const [status, setStatus] = useState<OrderStatus>('paid')
+  const [orderId, setOrderId] = useState('')
+  const [orderNo, setOrderNo] = useState(0)
+  const [status, setStatus] = useState<OrderStatus>('waiting')
 
   useEffect(() => {
     let alive = true
-    setLoadingShop(true)
+    if (!UUID_RE.test(shopId)) {
+      setLoadingShop(false)
+      return
+    }
     getShop(shopId)
       .then((s) => {
         if (!alive) return
-        if (s) setShop(s)
-        else setShopError('This shop was not found. Check the QR code again.')
+        setShop(s)
+        const saved = loadSaved(shopId)
+        if (saved) {
+          setCustomerName(saved.customerName)
+          setFileName(saved.fileName)
+          setPages(saved.pages)
+          setCopies(saved.copies)
+          setColorMode(saved.colorMode)
+          setSides(saved.sides)
+          setOrderId(saved.id)
+          setOrderNo(saved.orderNo)
+          setStage('sent')
+        }
       })
       .catch((e: unknown) => {
-        if (alive) setShopError(e instanceof Error ? e.message : String(e))
+        if (alive) setError(errorText(e))
       })
       .finally(() => {
         if (alive) setLoadingShop(false)
@@ -82,11 +113,11 @@ export default function Shop({ shopId }: { shopId: string }) {
   }, [shopId])
 
   useEffect(() => {
-    if (!order) return
+    if (!orderId) return
     let alive = true
     const refresh = async () => {
       try {
-        const row = await getOrderStatus(order.id)
+        const row = await getOrder(orderId)
         if (alive && row) setStatus(row.status)
       } catch {
         // Keep the last known status if the network blips.
@@ -98,12 +129,7 @@ export default function Shop({ shopId }: { shopId: string }) {
       alive = false
       window.clearInterval(timer)
     }
-  }, [order])
-
-  const totalPaise =
-    shop && pages > 0
-      ? pages * copies * (colorMode === 'color' ? shop.price_color_paise : shop.price_bw_paise)
-      : 0
+  }, [orderId])
 
   async function onFileChange(e: ChangeEvent<HTMLInputElement>) {
     const input = e.currentTarget
@@ -111,15 +137,13 @@ export default function Shop({ shopId }: { shopId: string }) {
     input.value = ''
     setError('')
     setFileError('')
-    setOrder(null)
-
     if (!picked) return
-    const ext = extOf(picked.name)
-    const pickedMime = MIME_BY_EXT[ext]
+
+    const pickedMime = MIME_BY_EXT[extOf(picked.name)]
     if (!pickedMime) {
       setFile(null)
       setPages(0)
-      setFileError('Please choose a PDF, PNG or JPG file.')
+      setFileError('Please choose a PDF, JPG or PNG file.')
       return
     }
     if (picked.size > MAX_FILE_BYTES) {
@@ -128,7 +152,6 @@ export default function Shop({ shopId }: { shopId: string }) {
       setFileError('File is too big. Maximum size is 10 MB.')
       return
     }
-
     try {
       let count = 1
       if (pickedMime === 'application/pdf') {
@@ -142,10 +165,9 @@ export default function Shop({ shopId }: { shopId: string }) {
         return
       }
       setFile(picked)
+      setFileName(picked.name)
       setMime(pickedMime)
       setPages(count)
-      setCopies(1)
-      setStage('form')
     } catch {
       setFile(null)
       setPages(0)
@@ -153,15 +175,11 @@ export default function Shop({ shopId }: { shopId: string }) {
     }
   }
 
-  async function pay() {
-    if (!file || !shop || pages < 1) return
+  async function submit() {
+    if (!file || !shop || pages < 1 || !customerName.trim()) return
     setError('')
-    setStage('paying')
+    setStage('sending')
     try {
-      // Demo payment. No real money moves here.
-      await wait(1200)
-
-      setStage('uploading')
       const ext = extOf(file.name) === 'jpeg' ? 'jpg' : extOf(file.name)
       const path = `${shop.id}/${crypto.randomUUID()}.${ext}`
       const { error: uploadError } = await supabase.storage
@@ -169,37 +187,49 @@ export default function Shop({ shopId }: { shopId: string }) {
         .upload(path, file, { contentType: mime, upsert: false })
       if (uploadError) throw new Error(`Upload failed: ${uploadError.message}`)
 
-      const { data, error: rpcError } = await supabase.rpc('print_create_order', {
-        p_shop_id: shop.id,
-        p_file_path: path,
-        p_file_name: file.name.slice(0, 200),
-        p_mime_type: mime,
-        p_pages: pages,
-        p_copies: copies,
-        p_color_mode: colorMode,
-        p_sides: sides,
+      const created = await createOrder({
+        shopId: shop.id,
+        customerName: customerName.trim(),
+        filePath: path,
+        fileName: file.name.slice(0, 200),
+        mimeType: mime,
+        pages,
+        copies,
+        colorMode,
+        sides,
       })
-      if (rpcError) throw new Error(rpcErrorMessage(rpcError))
-
-      const created = (data as CreatedOrder[])[0]
-      if (!created) throw new Error('Order was not created. Please try again.')
-      setOrder(created)
+      const saved: SavedOrder = {
+        id: created.id,
+        orderNo: created.order_no,
+        customerName: customerName.trim(),
+        fileName: file.name,
+        pages,
+        copies,
+        colorMode,
+        sides,
+      }
+      sessionStorage.setItem(savedKey(shop.id), JSON.stringify(saved))
+      setOrderId(created.id)
+      setOrderNo(created.order_no)
       setStatus(created.status)
-      setStage('done')
+      setStage('sent')
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorText(e))
       setStage('form')
     }
   }
 
   function reset() {
+    if (shop) sessionStorage.removeItem(savedKey(shop.id))
     setFile(null)
+    setFileName('')
     setMime('')
     setPages(0)
     setCopies(1)
     setColorMode('bw')
     setSides('single')
-    setOrder(null)
+    setOrderId('')
+    setOrderNo(0)
     setError('')
     setFileError('')
     setStage('form')
@@ -215,23 +245,52 @@ export default function Shop({ shopId }: { shopId: string }) {
     )
   }
 
-  if (!shop) {
+  if (!shop || !shop.active) {
     return (
       <main className="page">
         <div className="wrap">
           <section className="card">
-            <h1>Shop not found</h1>
-            <p className="muted">{shopError || 'Check the QR code again.'}</p>
-            <a className="btn secondary" href="#/">
-              Go to home
-            </a>
+            <h1>Shop not available</h1>
+            <p className="muted">
+              {shop ? 'This shop is switched off. Please ask the shop staff.' : 'Check the QR code again.'}
+            </p>
+            {error && <p className="alert error">{error}</p>}
           </section>
         </div>
       </main>
     )
   }
 
-  if (stage === 'done' && order) {
+  const summary = (
+    <div className="summary-box">
+      <div>
+        <span>Customer</span>
+        <b>{customerName.trim() || '-'}</b>
+      </div>
+      <div>
+        <span>File</span>
+        <b>{fileName || '-'}</b>
+      </div>
+      <div>
+        <span>Pages</span>
+        <b>{pages || '-'}</b>
+      </div>
+      <div>
+        <span>Copies</span>
+        <b>{copies}</b>
+      </div>
+      <div>
+        <span>Colour</span>
+        <b>{colorMode === 'color' ? 'Colour' : 'Black and white'}</b>
+      </div>
+      <div>
+        <span>Sides</span>
+        <b>{sides === 'duplex' ? 'Both sides' : 'One side'}</b>
+      </div>
+    </div>
+  )
+
+  if (stage === 'sent') {
     return (
       <main className="page">
         <div className="wrap">
@@ -240,20 +299,14 @@ export default function Shop({ shopId }: { shopId: string }) {
             <p className="muted" style={{ marginBottom: 4 }}>
               Order number
             </p>
-            <div className="order-no">#{order.order_no}</div>
-            <p style={{ margin: '0 0 12px' }}>
-              <span className={`badge ${status}`}>{statusTitle(status)}</span>
+            <div className="order-no">#{orderNo}</div>
+            <p className={`alert status-line ${status}`}>{statusLine(status)}</p>
+            {summary}
+            <p className="small muted" style={{ marginTop: 12 }}>
+              Keep this page open. The status updates by itself.
             </p>
-            <p className="muted">{statusHint(status)}</p>
-            <div className="summary">
-              <span>Paid (demo)</span>
-              <strong>{formatRupees(order.amount_paise)}</strong>
-            </div>
-            <p className="small muted" style={{ marginTop: 14 }}>
-              This page checks the status by itself. Keep it open.
-            </p>
-            <button className="btn secondary" onClick={reset} style={{ marginTop: 8 }}>
-              Print another file
+            <button className="btn secondary" type="button" onClick={reset} style={{ marginTop: 8 }}>
+              Send another file
             </button>
           </section>
         </div>
@@ -261,36 +314,52 @@ export default function Shop({ shopId }: { shopId: string }) {
     )
   }
 
-  const busy = stage === 'paying' || stage === 'uploading'
+  const busy = stage === 'sending'
 
   return (
     <main className="page">
       <div className="wrap">
-        <p className="eyebrow">{shop.name}</p>
-        <h1>Print your file</h1>
-        <p className="muted">
-          Black and white {formatRupees(shop.price_bw_paise)} per page. Colour{' '}
-          {formatRupees(shop.price_color_paise)} per page.
-        </p>
+        <p className="eyebrow">Print at</p>
+        <h1>{shop.name}</h1>
+        <p className="muted">Upload a file. The shop will approve and print it.</p>
 
         {error && <p className="alert error">{error}</p>}
 
         <section className="card">
           <div className="field">
-            <label htmlFor="file">1. Choose your file</label>
+            <label htmlFor="customer-name">Your name</label>
+            <input
+              id="customer-name"
+              type="text"
+              value={customerName}
+              onChange={(e) => setCustomerName(e.target.value)}
+              maxLength={80}
+              autoComplete="name"
+              required
+            />
+          </div>
+
+          <div className="field">
+            <label htmlFor="file">Choose your file</label>
             <label className="file-box" htmlFor="file">
               {file ? (
                 <>
                   <span className="file-name">{file.name}</span>
                   <br />
                   <span className="small muted">
-                    {pages} {pages === 1 ? 'page' : 'pages'} · {(file.size / 1024 / 1024).toFixed(2)} MB
+                    {pages} {pages === 1 ? 'page' : 'pages'} ·{' '}
+                    {(file.size / 1024 / 1024).toFixed(2)} MB
                   </span>
                 </>
               ) : (
-                <span>Tap here to choose a PDF, PNG or JPG file (up to 10 MB)</span>
+                <span>Tap here to choose a PDF, JPG or PNG file (up to 10 MB)</span>
               )}
-              <input id="file" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" onChange={onFileChange} />
+              <input
+                id="file"
+                type="file"
+                accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
+                onChange={onFileChange}
+              />
             </label>
             {fileError && (
               <p className="alert error" style={{ marginTop: 10, marginBottom: 0 }}>
@@ -300,65 +369,82 @@ export default function Shop({ shopId }: { shopId: string }) {
           </div>
 
           <div className="field">
-            <label>2. Colour</label>
+            <label>Number of copies</label>
+            <div className="stepper">
+              <button
+                type="button"
+                aria-label="Fewer copies"
+                onClick={() => setCopies((c) => Math.max(1, c - 1))}
+              >
+                −
+              </button>
+              <span>{copies}</span>
+              <button
+                type="button"
+                aria-label="More copies"
+                onClick={() => setCopies((c) => Math.min(50, c + 1))}
+              >
+                +
+              </button>
+            </div>
+          </div>
+
+          <div className="field">
+            <label>Colour</label>
             <div className="seg">
-              <button type="button" className={colorMode === 'bw' ? 'active' : ''} onClick={() => setColorMode('bw')}>
+              <button
+                type="button"
+                className={colorMode === 'bw' ? 'active' : ''}
+                onClick={() => setColorMode('bw')}
+              >
                 Black and white
               </button>
-              <button type="button" className={colorMode === 'color' ? 'active' : ''} onClick={() => setColorMode('color')}>
+              <button
+                type="button"
+                className={colorMode === 'color' ? 'active' : ''}
+                onClick={() => setColorMode('color')}
+              >
                 Colour
               </button>
             </div>
           </div>
 
           <div className="field">
-            <label>3. Sides</label>
+            <label>Sides</label>
             <div className="seg">
-              <button type="button" className={sides === 'single' ? 'active' : ''} onClick={() => setSides('single')}>
+              <button
+                type="button"
+                className={sides === 'single' ? 'active' : ''}
+                onClick={() => setSides('single')}
+              >
                 One side
               </button>
-              <button type="button" className={sides === 'duplex' ? 'active' : ''} onClick={() => setSides('duplex')}>
+              <button
+                type="button"
+                className={sides === 'duplex' ? 'active' : ''}
+                onClick={() => setSides('duplex')}
+              >
                 Both sides
               </button>
             </div>
           </div>
 
-          <div className="field">
-            <label>4. Copies</label>
-            <div className="stepper">
-              <button type="button" aria-label="Fewer copies" onClick={() => setCopies((c) => Math.max(1, c - 1))}>
-                −
-              </button>
-              <span>{copies}</span>
-              <button type="button" aria-label="More copies" onClick={() => setCopies((c) => Math.min(50, c + 1))}>
-                +
-              </button>
-            </div>
-          </div>
-
           {file && (
-            <p className="small muted" style={{ marginBottom: 10 }}>
-              {pages} {pages === 1 ? 'page' : 'pages'} × {copies} {copies === 1 ? 'copy' : 'copies'}
-              {pages * copies > 1 && sides === 'duplex' ? '. Printed on both sides.' : '.'}
-            </p>
+            <div className="field">
+              <label>Summary</label>
+              {summary}
+            </div>
           )}
-
-          <div className="summary">
-            <span>Total</span>
-            <strong>{formatRupees(totalPaise)}</strong>
-          </div>
         </section>
 
-        <button className="btn" disabled={!file || busy} onClick={pay}>
-          {stage === 'paying'
-            ? 'Taking demo payment...'
-            : stage === 'uploading'
-              ? 'Uploading file...'
-              : `Pay ${formatRupees(totalPaise)} (demo payment)`}
+        <button
+          className="btn"
+          type="button"
+          disabled={!file || !customerName.trim() || pages < 1 || busy}
+          onClick={submit}
+        >
+          {busy ? 'Sending to shop...' : 'Send to shop'}
         </button>
-        <p className="small muted" style={{ marginTop: 10, textAlign: 'center' }}>
-          Demo only. No real money is taken.
-        </p>
       </div>
     </main>
   )
