@@ -1,38 +1,58 @@
-// Prints a downloaded file with Electron's hidden window and silent print.
+// Shows a visible print window with the file loaded, then opens the Windows
+// system print dialog with the order's copies, colour and sides pre-set.
+// Resolves when the dialog closes: { ok: true }, { ok: false, cancelled: true }
+// or { ok: false, error }.
 
 const { BrowserWindow } = require('electron')
 const fs = require('node:fs/promises')
 const { pathToFileURL } = require('node:url')
 
+const DIALOG_TIMEOUT_MS = 10 * 60 * 1000
+
 function wait(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-function printInWindow(win, options, timeoutMs) {
-  return new Promise((resolve, reject) => {
+function isCancel(reason) {
+  return /cancel/i.test(String(reason || ''))
+}
+
+function printInWindow(win, options) {
+  return new Promise((resolve) => {
     let settled = false
-    const timer = setTimeout(() => done(reject, new Error('Print timed out.')), timeoutMs)
-    function done(fn, value) {
+    const timer = setTimeout(() => done({ ok: false, error: 'The print dialog timed out.' }), DIALOG_TIMEOUT_MS)
+    function done(value) {
       if (settled) return
       settled = true
       clearTimeout(timer)
-      fn(value)
+      resolve(value)
     }
     win.webContents.print(options, (success, failureReason) => {
-      if (success) done(resolve, null)
-      else done(reject, new Error(failureReason || 'The printer did not accept the job.'))
+      if (success) return done({ ok: true })
+      if (isCancel(failureReason)) return done({ ok: false, cancelled: true })
+      done({ ok: false, error: failureReason || 'The printer did not accept the job.' })
     })
   })
 }
 
-async function printFile(filePath, order, config) {
+async function printWithDialog(filePath, order, config) {
   const win = new BrowserWindow({
-    show: false,
-    webPreferences: { plugins: true, sandbox: true, contextIsolation: true },
+    width: 900,
+    height: 760,
+    show: true,
+    title: `Print order #${order.order_no}`,
+    backgroundColor: '#ffffff',
+    autoHideMenuBar: true,
+    webPreferences: {
+      plugins: true,
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
   })
 
   const printOptions = {
-    silent: true,
+    silent: false,
     printBackground: true,
     color: order.color_mode === 'color',
     copies: order.copies,
@@ -56,12 +76,24 @@ async function printFile(filePath, order, config) {
       await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html))
     }
 
-    // Silent print can race the PDF viewer. Give it a moment to render all pages.
-    await wait(900)
-    await printInWindow(win, printOptions, Math.max(90000, order.copies * 60000))
+    // The PDF viewer needs a moment to finish loading before the dialog opens.
+    await wait(1500)
+    if (win.isDestroyed()) return { ok: false, cancelled: true }
+
+    // Windows attaches the system print dialog to the printed window.
+    if (process.platform === 'win32') {
+      win.show()
+      win.focus()
+    }
+    const closed = new Promise((resolve) => {
+      win.once('closed', () => resolve({ ok: false, cancelled: true }))
+    })
+    return await Promise.race([printInWindow(win, printOptions), closed])
+  } catch (e) {
+    return { ok: false, error: e && e.message ? e.message : String(e) }
   } finally {
     if (!win.isDestroyed()) win.destroy()
   }
 }
 
-module.exports = { printFile }
+module.exports = { printWithDialog }

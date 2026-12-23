@@ -1,7 +1,8 @@
 // Order worker: claims approved orders one by one, downloads the file with a
-// short-lived signed link, prints it, deletes the file and marks the order
-// printed or failed. It does not need Electron, so the same code runs in the
-// dry-run test script.
+// short-lived signed link, opens the print dialog on the shop PC, then marks
+// the order printed, denied (shop cancelled the dialog) or failed. The file is
+// deleted only after it is printed or denied. It does not need Electron, so
+// the same code runs in the dry-run test script.
 
 const fs = require('node:fs/promises')
 const os = require('node:os')
@@ -34,7 +35,7 @@ class OrderWorker {
     return this.session.token
   }
 
-  // Prints up to 5 approved orders, oldest first. Returns a short result list.
+  // Handles up to 5 approved orders, oldest first. Returns a short result list.
   async tick() {
     if (this.running) return []
     this.running = true
@@ -47,8 +48,8 @@ class OrderWorker {
         if (!order) break
 
         const result = await this.process(token, order)
-        results.push({ order, ok: result.ok, error: result.error })
-        await this.finish(token, order, result.ok, result.error)
+        results.push({ order, ...result })
+        await this.finish(token, order, result)
       }
     } catch (e) {
       this.resetSession()
@@ -71,15 +72,18 @@ class OrderWorker {
 
       if (this.config.dryRun) {
         this.log(
-          `[dry run] Would print order #${order.order_no}: ${order.file_name} ` +
+          `[dry run] Would open the print dialog for order #${order.order_no}: ${order.file_name} ` +
             `(${order.pages} pages x ${order.copies} copies, ${order.color_mode}, ${order.sides})`,
         )
         await new Promise((resolve) => setTimeout(resolve, 500))
-      } else {
-        if (typeof this.printFile !== 'function') throw new Error('Printer is not set up.')
-        await this.printFile(tempFile, order, this.config)
+        return { ok: true }
       }
-      return { ok: true }
+
+      if (typeof this.printFile !== 'function') throw new Error('Printer is not set up.')
+      const result = await this.printFile(tempFile, order, this.config)
+      if (result && result.ok) return { ok: true }
+      if (result && result.cancelled) return { ok: false, cancelled: true }
+      return { ok: false, error: (result && result.error) || 'The print dialog failed.' }
     } catch (e) {
       return { ok: false, error: e && e.message ? e.message : String(e) }
     } finally {
@@ -87,18 +91,20 @@ class OrderWorker {
     }
   }
 
-  async finish(token, order, ok, error) {
+  async finish(token, order, result) {
+    const pResult = result.ok ? 'printed' : result.cancelled ? 'cancelled' : 'failed'
+    const pError = result.error ? String(result.error).slice(0, 500) : null
     try {
       const done = await rest.rpc(this.config, token, 'finish_order', {
         p_order_id: order.id,
-        p_ok: ok,
-        p_error: error ? String(error).slice(0, 500) : null,
+        p_result: pResult,
+        p_error: pError,
       })
       if (!done) {
         this.log(`Could not mark order #${order.order_no} as finished.`)
         return
       }
-      if (ok) {
+      if (result.ok || result.cancelled) {
         if (await rest.deleteFile(this.config, token, order.file_path)) {
           await rest.rpc(this.config, token, 'mark_file_deleted', { p_order_id: order.id })
         }

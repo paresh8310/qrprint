@@ -24,13 +24,17 @@ worker
   .then((results) => {
     if (results.length === 0) console.log('No approved orders.')
     for (const r of results) {
-      console.log(
-        r.ok
-          ? `Order #${r.order.order_no}: printed (dry run) - ${r.order.pages} pages x ${r.order.copies} copies, ${r.order.color_mode}, ${r.order.sides}`
-          : `Order #${r.order.order_no}: FAILED - ${r.error}`,
-      )
+      if (r.ok) {
+        console.log(
+          `Order #${r.order.order_no}: printed (dry run) - ${r.order.pages} pages x ${r.order.copies} copies, ${r.order.color_mode}, ${r.order.sides}`,
+        )
+      } else if (r.cancelled) {
+        console.log(`Order #${r.order.order_no}: cancelled in print dialog (dry run)`)
+      } else {
+        console.log(`Order #${r.order.order_no}: FAILED - ${r.error}`)
+      }
     }
-    process.exit(results.some((r) => !r.ok) ? 1 : 0)
+    process.exit(results.some((r) => !r.ok && !r.cancelled) ? 1 : 0)
   })
   .catch((e) => {
     console.error(`Worker error: ${e.message}`)

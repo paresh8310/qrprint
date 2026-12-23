@@ -2,7 +2,7 @@
   "name": "qrprint-desktop",
   "version": "0.1.0",
   "private": true,
-  "description": "QRPrint shop app: takes paid print orders and prints them on the shop computer.",
+  "description": "QRPrint shop app: opens the Windows print dialog for approved orders on the shop computer.",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
@@ -10,7 +10,7 @@
     "test:dry": "node scripts/dry-run.js"
   },
   "devDependencies": {
-    "electron": "^33.2.0",
+    "electron": "^40.0.0",
     "electron-builder": "^25.1.8"
   },
   "build": {
