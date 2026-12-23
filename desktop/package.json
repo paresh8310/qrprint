@@ -7,6 +7,7 @@
   "scripts": {
     "start": "electron .",
     "dist": "electron-builder --win portable",
+    "mac-dist": "electron-builder --mac dmg",
     "test:dry": "node scripts/dry-run.js"
   },
   "devDependencies": {
@@ -28,6 +29,12 @@
       "target": [
         "portable"
       ]
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "artifactName": "QRPrint-${version}-mac.dmg"
     },
     "portable": {
       "artifactName": "QRPrint-${version}-portable.exe"
