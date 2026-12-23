@@ -15,4 +15,4 @@ export const MAX_FILE_BYTES = 10 * 1024 * 1024
 
 // Permanent link for a shop. The QR code encodes only this link.
 export const shopLink = (shopId: string) =>
-  `${window.location.origin}${import.meta.env.BASE_URL}#/shop/${shopId}`
+  `${window.location.origin}${import.meta.env.BASE_URL.replace(/\/$/, '')}#/shop/${shopId}`
