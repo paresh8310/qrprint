@@ -93,7 +93,7 @@ npm run preview   # serves web/dist at http://localhost:4173/qrprint/
 
 `web/.env.local` (not committed) holds `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`. `web/.env.production` is committed for the GitHub Pages build and holds only the public URL and publishable key.
 
-The Vite base path is `/qrprint/`. Routes use hash URLs (`#/login`, `#/dashboard`, `#/admin`, `#/shop/<id>`), so direct open and refresh work on GitHub Pages. The build also copies `index.html` to `404.html`.
+The Vite base path is `./` (relative). Routes use hash URLs (`#/login`, `#/dashboard`, `#/admin`, `#/shop/<id>`), so direct open and refresh work on GitHub Pages and Vercel. The build also copies `index.html` to `404.html`.
 
 ## Run the Windows print app
 
@@ -124,11 +124,68 @@ Order states after Approve:
 
 The file is never deleted while the dialog is open. The callback fires when the job is sent to the printer spooler, not when paper comes out. Settings are saved in the Electron user data folder on that PC; the shop password is stored in that local config file.
 
-Make a single-file `.exe` on Windows:
+Make a single-file .exe on Windows:
 
 ```bash
 npm run dist      # dist/QRPrint-0.1.0-portable.exe
 ```
+
+## Run the macOS print app
+
+Needs Node.js 20 or newer on the Mac.
+
+```bash
+cd desktop
+npm install
+npm start
+```
+
+In the app window:
+
+1. Server URL and publishable key are filled in already. The shop enters the same login (email or username) and password as the dashboard.
+2. Pick the printer, or keep the system default.
+3. Tick **Dry run** first to test without printing.
+4. Click **Test connection**, then **Save and start**.
+
+The app checks for approved orders every 1.5 seconds. When an order is approved, it claims it, downloads the file with a signed link and opens a print window with the file loaded. After 1.5 seconds it opens the macOS system print dialog for that window, with copies, colour and sides pre-set from the order. **The shop only has to confirm the print in the dialog.**
+
+Order states after Approve:
+
+- Dialog opens: order stays `printing`. Customer sees `Printing your file.`
+- Shop clicks Print and the job is sent to the printer: order becomes `printed`. Customer sees `Ready. Collect your pages at the counter.` File is deleted from storage and `file_deleted_at` is set.
+- Shop cancels or closes the dialog without printing: order becomes `denied`. Customer sees `Denied by the shop.` File is deleted from storage and `file_deleted_at` is set. This is how "shop chose not to print" is recorded.
+- Real print error (for example printer offline): order becomes `failed` with the error text shown in the dashboard. The file is kept for the 24-hour cleanup so the shop can still open it.
+- The dialog is left open for 10 minutes: treated as a failure (`failed`), dialog closes, file kept.
+
+The file is never deleted while the dialog is open. The callback fires when the job is sent to the printer spooler, not when paper comes out. Settings are saved in the Electron user data folder on that Mac; the shop password is stored in that local config file.
+
+Make a single-file .dmg on macOS:
+
+```bash
+npm run mac-dist      # dist/QRPrint-0.1.0-mac.dmg
+```
+
+### Mac printer notes (check on each printer model)
+
+The app opens a visible print window with the file loaded, then calls Electron `webContents.print({ silent: false, copies, color, duplexMode, deviceName })`. On macOS this opens the system print dialog (Electron has no print preview; macOS may show a preview section in the dialog).
+
+- **Copies:** the app passes `copies` from the order. Check that the dialog opens with the right number. The shop can change it in the dialog if needed.
+- **Colour:** the app passes `color: true` for colour and `color: false` for black and white. Some macOS printer drivers ignore colour set from the app and use the printer's own colour setting. Check the dialog and one test print.
+- **Both sides:** the app passes `duplexMode: 'longEdge'` for both sides and `'simplex'` for one side. Some drivers ignore duplex set from the app, and some printers without a duplex unit cannot print both sides. Check the dialog and one test print.
+- **Printer choice:** if a printer is picked in the app, it is passed as `deviceName` (the system name). Leave "System default printer" to use the macOS default printer. The shop can pick another printer in the dialog.
+- **Paper size:** the printer default is used. The PDF keeps its own page size; images print one per page.
+- **Electron version:** the app pins Electron `^40.0.0`. Electron 38+ has the PDF printing fix, and Electron 40 is the last line where `duplexMode` works. Electron 41+ ignores `duplexMode`/`printBackground` (electron/electron#52048), so do not upgrade past 40 until that is fixed.
+- **Callback meaning:** success means the job was sent to the printer spooler, not that paper came out. Check the printer queue for paper errors.
+- **PDF load wait:** the app waits 1.5 seconds after the PDF loads before opening the dialog. If a large PDF opens slowly on a shop Mac, increase the wait in `desktop/lib/electron-print.js`.
+- **macOS PC requirements:** install the printer driver, keep the Mac awake, and keep the app open and logged in.
+
+Per-printer check list for Paresh (fill this in after testing on the shop PC):
+
+| Printer model | Copies pre-filled | Colour pre-filled | Both sides pre-filled | Notes |
+| --- | --- | --- | --- | --- |
+| (example) HP LaserJet M1005 | yes | driver ignores it | no duplex unit | set colour in dialog |
+|  |  |  |  |  |
+| (Mac model) |  |  |  |  |
 
 ### Printer notes (check on each printer model)
 
