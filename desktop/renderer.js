@@ -1,9 +1,17 @@
 /* global qrprint */
 
-const DEMO = {
-  supabaseUrl: 'https://fyypvnspbbzpingmsvnu.supabase.co',
-  anonKey: 'sb_publishable_V7hH-dhwwZEF30CZmTsNEA_SmbD8dI-',
-  shopId: '4eb413dd-3e10-4677-9f78-de5866c66a5a',
+const DEFAULTS = {
+  supabaseUrl: 'https://yzbwbrqoansnujvihstk.supabase.co',
+  anonKey: 'sb_publishable__wSC6u0ailH_9xEY2Z6Seg_BQFLCPsx',
+}
+
+const STATUS_LABEL = {
+  waiting: 'Waiting',
+  printing: 'Approved - printing',
+  printed: 'Printed',
+  denied: 'Denied',
+  failed: 'Print failed',
+  expired: 'Expired',
 }
 
 const $ = (id) => document.getElementById(id)
@@ -11,8 +19,8 @@ const $ = (id) => document.getElementById(id)
 const els = {
   supabaseUrl: $('supabaseUrl'),
   anonKey: $('anonKey'),
-  shopId: $('shopId'),
-  deviceKey: $('deviceKey'),
+  loginName: $('loginName'),
+  password: $('password'),
   printerName: $('printerName'),
   dryRun: $('dryRun'),
   refreshPrinters: $('refreshPrinters'),
@@ -29,8 +37,8 @@ function formConfig() {
   return {
     supabaseUrl: els.supabaseUrl.value.trim(),
     anonKey: els.anonKey.value.trim(),
-    shopId: els.shopId.value.trim(),
-    deviceKey: els.deviceKey.value.trim(),
+    login: els.loginName.value.trim(),
+    password: els.password.value,
     printerName: els.printerName.value,
     dryRun: els.dryRun.checked,
   }
@@ -54,11 +62,6 @@ function addLog(line) {
   while (els.log.childElementCount > 60) els.log.removeChild(els.log.lastChild)
 }
 
-function rupees(paise) {
-  const value = paise / 100
-  return `₹${Number.isInteger(value) ? value : value.toFixed(2)}`
-}
-
 function orderTime(iso) {
   return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 }
@@ -79,10 +82,10 @@ function renderOrders(list) {
     const top = document.createElement('div')
     top.className = 'order-top'
     const num = document.createElement('b')
-    num.textContent = `#${order.order_no}`
+    num.textContent = `#${order.order_no} - ${order.customer_name}`
     const badge = document.createElement('span')
     badge.className = `badge ${order.status}`
-    badge.textContent = order.status
+    badge.textContent = STATUS_LABEL[order.status] || order.status
     top.append(num, badge)
 
     const file = document.createElement('div')
@@ -96,7 +99,7 @@ function renderOrders(list) {
       `${order.copies === 1 ? 'copy' : 'copies'} · ` +
       `${order.color_mode === 'color' ? 'Colour' : 'Black and white'} · ` +
       `${order.sides === 'duplex' ? 'Both sides' : 'One side'} · ` +
-      `${rupees(order.amount_paise)} · ${orderTime(order.created_at)}`
+      `${orderTime(order.created_at)}`
 
     li.append(top, file, meta)
 
@@ -130,15 +133,15 @@ async function loadPrinters(selected) {
 async function init() {
   const state = await window.qrprint.getState()
   const saved = state.config || {}
-  els.supabaseUrl.value = saved.supabaseUrl || DEMO.supabaseUrl
-  els.anonKey.value = saved.anonKey || DEMO.anonKey
-  els.shopId.value = saved.shopId || DEMO.shopId
-  els.deviceKey.value = saved.deviceKey || ''
+  els.supabaseUrl.value = saved.supabaseUrl || DEFAULTS.supabaseUrl
+  els.anonKey.value = saved.anonKey || DEFAULTS.anonKey
+  els.loginName.value = saved.login || ''
+  els.password.value = saved.password || ''
   els.dryRun.checked = Boolean(saved.dryRun)
   await loadPrinters(saved.printerName || '')
   if (state.running) {
     setPill(true)
-    showSetup('Running. Paid orders print by themselves.', 'ok')
+    showSetup('Running. Approved orders print by themselves.', 'ok')
   }
 }
 
@@ -151,7 +154,7 @@ els.testBtn.addEventListener('click', async () => {
   showSetup('Checking connection...', '')
   const result = await window.qrprint.testConnection(formConfig())
   if (result.ok) {
-    showSetup(`Connected. The server has ${result.count} order${result.count === 1 ? '' : 's'} for this shop.`, 'ok')
+    showSetup(`Connected to ${result.name}.`, 'ok')
   } else {
     showSetup(`Connection failed: ${result.error}`, 'error')
   }
@@ -161,9 +164,9 @@ els.saveBtn.addEventListener('click', async () => {
   showSetup('Saving...', '')
   const result = await window.qrprint.saveConfig(formConfig())
   if (result.ok) {
-    showSetup('Saved. Watching for paid orders.', 'ok')
+    showSetup('Saved. Watching for approved orders.', 'ok')
     setPill(true)
-    addLog('App started. Watching for paid orders.')
+    addLog('App started. Watching for approved orders.')
   } else {
     showSetup(`Could not save: ${result.error}`, 'error')
   }

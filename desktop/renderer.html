@@ -20,11 +20,13 @@
       </header>
 
       <section class="card">
-        <h2>Connection</h2>
-        <p class="muted small">These details are saved on this computer only.</p>
+        <h2>Shop computer</h2>
+        <p class="muted small">
+          Use the same login as your shop dashboard. These details are saved on this computer only.
+        </p>
         <div class="grid">
           <label>
-            Supabase URL
+            Server URL
             <input id="supabaseUrl" type="url" autocomplete="off" spellcheck="false" />
           </label>
           <label>
@@ -32,12 +34,12 @@
             <input id="anonKey" type="password" autocomplete="off" spellcheck="false" />
           </label>
           <label>
-            Shop ID
-            <input id="shopId" type="text" autocomplete="off" spellcheck="false" />
+            Shop login (email or username)
+            <input id="loginName" type="text" autocomplete="off" spellcheck="false" />
           </label>
           <label>
-            Device key
-            <input id="deviceKey" type="password" autocomplete="off" spellcheck="false" />
+            Shop password
+            <input id="password" type="password" autocomplete="off" spellcheck="false" />
           </label>
         </div>
 
@@ -53,7 +55,7 @@
 
         <label class="check">
           <input id="dryRun" type="checkbox" />
-          Dry run: do not print, only mark orders printed (for testing without a printer)
+          Dry run: do not print, only mark approved orders printed (for testing)
         </label>
 
         <div class="row actions">
@@ -68,7 +70,9 @@
           <h2>Orders</h2>
           <button id="refreshBtn" type="button" class="secondary small-btn">Refresh now</button>
         </div>
-        <p class="muted small">Paid orders print by themselves. This list checks every 3 seconds.</p>
+        <p class="muted small">
+          Approve or deny orders in the browser dashboard. Approved orders print by themselves.
+        </p>
         <ul id="orders" class="orders"></ul>
       </section>
 
