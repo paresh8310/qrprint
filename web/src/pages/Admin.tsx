@@ -155,7 +155,7 @@ export default function Admin() {
                 required
               />
             </div>
-            <div className="field">
+            <div classField">
               <label htmlFor="admin-pass">Admin password</label>
               <input
                 id="admin-pass"
@@ -253,7 +253,7 @@ export default function Admin() {
                     {[shop.address, shop.city].filter(Boolean).join(', ') || 'No address'}
                   </div>
                   <div className="order-meta">Login: {shop.login}</div>
-                  <div className="order-meta link-text">Shop link: {`${window.location.origin}${import.meta.env.BASE_URL.replace(/\/$/, '')}#/shop/${shop.id}`}</div>
+                  <div className="order-meta link-text">Shop link: {`${window.location.origin}${import.meta.env.BASE_URL.replace(/^\.\/|\/$/g, '')}#/shop/${shop.id}`}</div>
 
                   {resetId === shop.id ? (
                     <div className="order-actions">
