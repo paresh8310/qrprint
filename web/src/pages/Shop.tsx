@@ -1,0 +1,526 @@
+import { useEffect, useState, type ChangeEvent } from 'react'
+import { PDFDocument } from 'pdf-lib'
+import { BUCKET, MAX_FILE_BYTES, supabase } from '../supabase'
+import {
+  createOrder,
+  errorText,
+  getOrder,
+  getShop,
+  type OrderStatus,
+  type ShopPublic,
+} from '../lib/api'
+
+const MIME_BY_EXT: Record<string, string> = {
+  pdf: 'application/pdf',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+type Stage = 'form' | 'sending' | 'sent'
+
+type SavedOrder = {
+  customerName: string
+  totalPages: number
+  copies: number
+  colorMode: 'bw' | 'color'
+  sides: 'single' | 'duplex'
+  files: Array<{name: string; pages: number}>
+  orderNo: number
+}
+
+function savedKey(shopId: string): string {
+  return `qrprint_order_${shopId}`
+}
+
+function loadSaved(shopId: string): SavedOrder | null {
+  try {
+    return JSON.parse(sessionStorage.getItem(savedKey(shopId)) || 'null') as SavedOrder | null
+  } catch {
+    return null
+  }
+}
+
+function extOf(name: string): string {
+  const dot = name.lastIndexOf('.')
+  return dot >= 0 ? name.slice(dot + 1).toLowerCase() : ''
+}
+
+function statusLine(status: OrderStatus): string {
+  if (status === 'printing') return 'Printing your files.'
+  if (status === 'printed') return 'Ready. Collect your pages at the counter.'
+  if (status === 'denied') return 'Denied by the shop.'
+  if (status === 'failed') return 'Print failed. Please ask the shop.'
+  if (status === 'expired') return 'Order expired. Please ask the shop.'
+  return 'Waiting for the shop.'
+}
+
+export default function Shop({ shopId }: { shopId: string }) {
+  const [shop, setShop] = useState<ShopPublic | null>(null)
+  const [loadingShop, setLoadingShop] = useState(true)
+
+  const [customerName, setCustomerName] = useState('')
+  const [files, setFiles] = useState<File[]>([])
+  const [fileMimes, setFileMimes] = useState<string[]>([])
+  const [filePages, setFilePages] = useState<number[]>([])
+  const [totalPages, setTotalPages] = useState(0)
+  const [copies, setCopies] = useState(1)
+  const [colorMode, setColorMode] = useState<'bw' | 'color'>('bw')
+  const [sides, setSides] = useState<'single' | 'duplex'>('single')
+
+  const [stage, setStage] = useState<Stage>('form')
+  const [error, setError] = useState('')
+  const [fileError, setFileError] = useState('')
+  const [orderIds, setOrderIds] = useState<string[]>([])
+  const [orderNo, setOrderNo] = useState(0)
+  const [statuses, setStatuses] = useState<OrderStatus[]>([])
+  const [savedFiles, setSavedFiles] = useState<Array<{name: string; pages: number}>>([])
+
+  useEffect(() => {
+    let alive = true
+    if (!UUID_RE.test(shopId)) {
+      setLoadingShop(false)
+      return
+    }
+    getShop(shopId)
+      .then((s) => {
+        if (!alive) return
+        setShop(s)
+        const saved = loadSaved(shopId)
+        if (saved) {
+          setCustomerName(saved.customerName)
+          setTotalPages(saved.totalPages || 0)
+          setCopies(saved.copies)
+          setColorMode(saved.colorMode)
+          setSides(saved.sides)
+          setOrderNo(saved.orderNo || 0)
+          setSavedFiles(saved.files || [])
+          setStage('sent')
+        }
+      })
+      .catch((e: unknown) => {
+        if (alive) setError(errorText(e))
+      })
+      .finally(() => {
+        if (alive) setLoadingShop(false)
+      })
+    return () => {
+      alive = false
+    }
+  }, [shopId])
+
+  useEffect(() => {
+    if (orderIds.length === 0) return
+    let alive = true
+    const refresh = async () => {
+      try {
+        const newStatuses = await Promise.all(
+          orderIds.map(async (id) => {
+            try {
+              const row = await getOrder(id)
+              return row?.status ?? 'waiting'
+            } catch {
+              return 'waiting'
+            }
+          })
+        )
+        if (alive) setStatuses(newStatuses)
+      } catch {
+        // Keep the last known status if the network blips.
+      }
+    }
+    refresh()
+    const timer = window.setInterval(refresh, 3000)
+    return () => {
+      alive = false
+      window.clearInterval(timer)
+    }
+  }, [orderIds])
+
+  async function onFileChange(e: ChangeEvent<HTMLInputElement>) {
+    const input = e.currentTarget
+    const picked = Array.from(input.files || [])
+    input.value = ''
+    setError('')
+    setFileError('')
+    if (picked.length === 0) return
+
+    // Validate each file
+    const validFiles: File[] = []
+    const validMimes: string[] = []
+    const validPages: number[] = []
+
+    for (const file of picked) {
+      const pickedMime = MIME_BY_EXT[extOf(file.name)]
+      if (!pickedMime) {
+        setFileError(`Please choose valid files only. '${file.name}' is not a PDF, JPG or PNG.`)
+        continue
+      }
+      if (file.size > MAX_FILE_BYTES) {
+        setFileError(`File is too big. Maximum size is 10 MB. '${file.name}' skipped.`)
+        continue
+      }
+      try {
+        let count = 1
+        if (pickedMime === 'application/pdf') {
+          const doc = await PDFDocument.load(await file.arrayBuffer(), { ignoreEncryption: true })
+          count = doc.getPageCount()
+        }
+        if (count < 1 || count > 500) {
+          setFileError(`This file has too many pages. Maximum is 500. '${file.name}' skipped.`)
+          continue
+        }
+        validFiles.push(file)
+        validMimes.push(pickedMime)
+        validPages.push(count)
+      } catch {
+        setFileError(`Could not read '${file.name}'. Try another PDF or image.`)
+        continue
+      }
+    }
+
+    if (validFiles.length === 0) return
+
+    // Append new files to existing list (allow adding more files before sending)
+    setFiles((prev) => [...prev, ...validFiles])
+    setFileMimes((prev) => [...prev, ...validMimes])
+    setFilePages((prev) => [...prev, ...validPages])
+    setTotalPages((prev) => prev + validPages.reduce((a, b) => a + b, 0))
+    setSavedFiles((prev) => [...prev, ...validFiles.map((f, i) => ({ name: f.name, pages: validPages[i] }))])
+  }
+
+  async function submit() {
+    if (!shop || !customerName.trim() || totalPages < 1) return
+    setError('')
+    setStage('sending')
+    try {
+      const orderPromises = files.map(async (file, i) => {
+        const ext = extOf(file.name) === 'jpeg' ? 'jpg' : extOf(file.name)
+        const path = `${shop.id}/${crypto.randomUUID()}.${ext}`
+        const { error: uploadError } = await supabase.storage
+          .from(BUCKET)
+          .upload(path, file, { contentType: fileMimes[i], upsert: false })
+        if (uploadError) throw new Error(`Upload failed: ${uploadError.message}`)
+
+        const created = await createOrder({
+          shopId: shop.id,
+          customerName: customerName.trim(),
+          filePath: path,
+          fileName: file.name.slice(0, 200),
+          mimeType: fileMimes[i],
+          pages: filePages[i],
+          copies,
+          colorMode,
+          sides,
+        })
+        return created
+      })
+      const createdOrders = await Promise.all(orderPromises)
+
+      const orderNums = createdOrders.map((o) => o.order_no)
+      const ids = createdOrders.map((o) => o.id)
+      setOrderIds(ids)
+      setOrderNo(orderNums[0] || 0)
+      setStatuses(createdOrders.map((o) => o.status))
+      setStage('sent')
+
+      // Save file info for status view
+      const fileInfo = createdOrders.map((_, i) => ({ name: files[i].name, pages: filePages[i] }))
+      sessionStorage.setItem(savedKey(shop.id), JSON.stringify({
+        customerName: customerName.trim(),
+        totalPages,
+        copies,
+        colorMode,
+        sides,
+        files: fileInfo,
+        orderNo: orderNums[0]
+      }))
+    } catch (e) {
+      setError(errorText(e))
+      setStage('form')
+    }
+  }
+
+  function reset() {
+    if (shop) sessionStorage.removeItem(savedKey(shop.id))
+    setFiles([])
+    setFileMimes([])
+    setFilePages([])
+    setTotalPages(0)
+    setSavedFiles([])
+    setCopies(1)
+    setColorMode('bw')
+    setSides('single')
+    setOrderNo(0)
+    setError('')
+    setFileError('')
+    setStage('form')
+  }
+
+  if (loadingShop) {
+    return (
+      <main className="page">
+        <div className="wrap">
+          <p className="muted">Loading shop...</p>
+        </div>
+      </main>
+    )
+  }
+
+  if (!shop || !shop.active) {
+    return (
+      <main className="page">
+        <div className="wrap">
+          <section className="card">
+            <h1>Shop not available</h1>
+            <p className="muted">
+              {shop ? 'This shop is switched off. Please ask the shop staff.' : 'Check the QR code again.'}
+            </p>
+            {error && <p className="alert error">{error}</p>}
+          </section>
+        </div>
+      </main>
+    )
+  }
+
+  const summary = (
+    <div className="summary-box">
+      <div>
+        <span>Customer</span>
+        <b>{customerName.trim() || '-'}</b>
+      </div>
+      <div>
+        <span>Pages</span>
+        <b>{totalPages || '-'}</b>
+      </div>
+      <div>
+        <span>Copies</span>
+        <b>{copies}</b>
+      </div>
+      <div>
+        <span>Colour</span>
+        <b>{colorMode === 'color' ? 'Colour' : 'Black and white'}</b>
+      </div>
+      <div>
+        <span>Sides</span>
+        <b>{sides === 'duplex' ? 'Both sides' : 'One side'}</b>
+      </div>
+    </div>
+  )
+
+  if (stage === 'sent') {
+    return (
+      <main className="page">
+        <div className="wrap">
+          <p className="eyebrow">{shop.name}</p>
+          <section className="card">
+            <p className="muted" style={{ marginBottom: 4 }}>
+              Order number
+            </p>
+            <div className="order-no">#{orderNo}</div>
+            <p className="small muted" style={{ marginTop: 12 }}>
+              {orderIds.length} {orderIds.length === 1 ? 'file' : 'files'} uploaded. Each file is a separate order. The shop will approve and print them.
+            </p>
+            {savedFiles.length > 0 && (
+              <ul className="order-list" style={{ marginTop: 10 }}>
+                {savedFiles.map((f, i) => (
+                  <li className="order-item" key={i}>
+                    <div className="order-top">
+                      <span className="file-name">{f.name}</span>
+                      <span className={`badge ${statuses[i] || 'waiting'}`}>
+                        {statusLine(statuses[i] || 'waiting')}
+                      </span>
+                    </div>
+                    <div className="order-meta">
+                      {f.pages} {f.pages === 1 ? 'page' : 'pages'}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {summary}
+            <p className="small muted" style={{ marginTop: 12 }}>
+              Keep this page open. The status updates by itself.
+            </p>
+            <button className="btn secondary" type="button" onClick={reset} style={{ marginTop: 8 }}>
+              Send another file
+            </button>
+          </section>
+        </div>
+      </main>
+    )
+  }
+
+  const busy = stage === 'sending'
+
+  return (
+    <main className="page">
+      <div className="wrap">
+        <p className="eyebrow">Print at</p>
+        <h1>{shop.name}</h1>
+        <p className="muted">Upload your files. The shop will approve and print them.</p>
+
+        {error && <p className="alert error">{error}</p>}
+
+        <section className="card">
+          <div className="field">
+            <label htmlFor="customer-name">Your name</label>
+            <input
+              id="customer-name"
+              type="text"
+              value={customerName}
+              onChange={(e) => setCustomerName(e.target.value)}
+              maxLength={80}
+              autoComplete="name"
+              required
+            />
+          </div>
+
+          <div className="field">
+            <label htmlFor="file">Choose your files</label>
+            <label className="file-box" htmlFor="file">
+              {files.length > 0 ? (
+                <>
+                  <span className="file-name">{files.length} file(s) selected</span>
+                  <br />
+                  <span className="small muted">
+                    Total: {totalPages} {totalPages === 1 ? 'page' : 'pages'}
+                  </span>
+                </>
+              ) : (
+                <span>Tap here to choose PDF, JPG or PNG files (up to 10 MB each)</span>
+              )}
+              <input
+                id="file"
+                type="file"
+                multiple
+                accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
+                onChange={onFileChange}
+              />
+            </label>
+            {fileError && (
+              <p className="alert error" style={{ marginTop: 10, marginBottom: 0 }}>
+                {fileError}
+              </p>
+            )}
+            {files.length > 0 && (
+              <ul className="order-list" style={{ marginTop: 10 }}>
+                {files.map((f, i) => (
+                  <li className="order-item" key={i}>
+                    <div className="order-top">
+                      <span className="file-name">{f.name}</span>
+                      <button
+                        type="button"
+                        className="btn danger small-btn"
+                        style={{ marginLeft: 'auto' }}
+                        onClick={() => {
+                          const removedPages = filePages[i]
+                          setFiles((prev) => prev.filter((_, idx) => idx !== i))
+                          setFileMimes((prev) => prev.filter((_, idx) => idx !== i))
+                          setFilePages((prev) => prev.filter((_, idx) => idx !== i))
+                          setTotalPages((prev) => Math.max(0, prev - removedPages))
+                        }}
+                      >
+                        Remove
+                      </button>
+                    </div>
+                    <div className="order-meta">
+                      {filePages[i]} {filePages[i] === 1 ? 'page' : 'pages'} · {(f.size / 1024 / 1024).toFixed(2)} MB
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div className="field">
+            <label>Number of copies</label>
+            <div className="stepper">
+              <button
+                type="button"
+                aria-label="Fewer copies"
+                onClick={() => setCopies((c) => Math.max(1, c - 1))}
+              >
+                −
+              </button>
+              <span>{copies}</span>
+              <button
+                type="button"
+                aria-label="More copies"
+                onClick={() => setCopies((c) => Math.min(50, c + 1))}
+              >
+                +
+              </button>
+            </div>
+          </div>
+
+          <div className="field">
+            <label>Colour</label>
+            <div className="seg">
+              <button
+                type="button"
+                className={colorMode === 'bw' ? 'active' : ''}
+                onClick={() => setColorMode('bw')}
+              >
+                Black and white
+              </button>
+              <button
+                type="button"
+                className={colorMode === 'color' ? 'active' : ''}
+                onClick={() => setColorMode('color')}
+              >
+                Colour
+              </button>
+            </div>
+          </div>
+
+          <div className="field">
+            <label>Sides</label>
+            <div className="seg">
+              <button
+                type="button"
+                className={sides === 'single' ? 'active' : ''}
+                onClick={() => setSides('single')}
+              >
+                One side
+              </button>
+              <button
+                type="button"
+                className={sides === 'duplex' ? 'active' : ''}
+                onClick={() => setSides('duplex')}
+              >
+                Both sides
+              </button>
+            </div>
+          </div>
+
+          {files.length > 0 && (
+            <div className="field">
+              <label>Summary</label>
+              <ul className="order-list" style={{ marginBottom: 10 }}>
+                {files.map((f, i) => (
+                  <li key={i} className="order-meta">
+                    {f.name} - {filePages[i]} {filePages[i] === 1 ? 'page' : 'pages'}
+                  </li>
+                ))}
+              </ul>
+              <p className="order-meta"><b>Total pages: {totalPages}</b></p>
+              {summary}
+            </div>
+          )}
+        </section>
+
+        <button
+          className="btn"
+          type="button"
+          disabled={busy || !customerName.trim() || totalPages < 1}
+          onClick={submit}
+        >
+          {busy ? 'Sending to shop...' : 'Send to shop'}
+        </button>
+      </div>
+    </main>
+  )
+}
