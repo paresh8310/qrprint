@@ -2,9 +2,9 @@ import { useEffect, useState, type ChangeEvent } from 'react'
 import { PDFDocument } from 'pdf-lib'
 import { BUCKET, MAX_FILE_BYTES, supabase } from '../supabase'
 import {
-  createOrder,
+  createRequest,
   errorText,
-  getOrder,
+  getRequest,
   getShop,
   type OrderStatus,
   type ShopPublic,
@@ -28,7 +28,8 @@ type SavedOrder = {
   colorMode: 'bw' | 'color'
   sides: 'single' | 'duplex'
   files: Array<{name: string; pages: number}>
-  orderNo: number
+  requestId: string
+  requestNo: number
 }
 
 function savedKey(shopId: string): string {
@@ -73,8 +74,8 @@ export default function Shop({ shopId }: { shopId: string }) {
   const [stage, setStage] = useState<Stage>('form')
   const [error, setError] = useState('')
   const [fileError, setFileError] = useState('')
-  const [orderIds, setOrderIds] = useState<string[]>([])
-  const [orderNo, setOrderNo] = useState(0)
+  const [requestId, setRequestId] = useState('')
+  const [requestNo, setRequestNo] = useState(0)
   const [statuses, setStatuses] = useState<OrderStatus[]>([])
   const [savedFiles, setSavedFiles] = useState<Array<{name: string; pages: number}>>([])
 
@@ -95,7 +96,8 @@ export default function Shop({ shopId }: { shopId: string }) {
           setCopies(saved.copies)
           setColorMode(saved.colorMode)
           setSides(saved.sides)
-          setOrderNo(saved.orderNo || 0)
+          setRequestId(saved.requestId || '')
+          setRequestNo(saved.requestNo || 0)
           setSavedFiles(saved.files || [])
           setStage('sent')
         }
@@ -112,21 +114,14 @@ export default function Shop({ shopId }: { shopId: string }) {
   }, [shopId])
 
   useEffect(() => {
-    if (orderIds.length === 0) return
+    if (!requestId) return
     let alive = true
     const refresh = async () => {
       try {
-        const newStatuses = await Promise.all(
-          orderIds.map(async (id) => {
-            try {
-              const row = await getOrder(id)
-              return row?.status ?? 'waiting'
-            } catch {
-              return 'waiting'
-            }
-          })
-        )
-        if (alive) setStatuses(newStatuses)
+        const rows = await getRequest(requestId)
+        if (!rows) return
+        const sorted = [...rows].sort((a, b) => a.file_index - b.file_index)
+        if (alive) setStatuses(sorted.map((r) => r.status))
       } catch {
         // Keep the last known status if the network blips.
       }
@@ -137,7 +132,7 @@ export default function Shop({ shopId }: { shopId: string }) {
       alive = false
       window.clearInterval(timer)
     }
-  }, [orderIds])
+  }, [requestId])
 
   async function onFileChange(e: ChangeEvent<HTMLInputElement>) {
     const input = e.currentTarget
@@ -196,38 +191,40 @@ export default function Shop({ shopId }: { shopId: string }) {
     setError('')
     setStage('sending')
     try {
-      const orderPromises = files.map(async (file, i) => {
+      const uploadedFiles: Array<{ filePath: string; fileName: string; mimeType: string; pages: number }> = []
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i]
         const ext = extOf(file.name) === 'jpeg' ? 'jpg' : extOf(file.name)
         const path = `${shop.id}/${crypto.randomUUID()}.${ext}`
         const { error: uploadError } = await supabase.storage
           .from(BUCKET)
           .upload(path, file, { contentType: fileMimes[i], upsert: false })
         if (uploadError) throw new Error(`Upload failed: ${uploadError.message}`)
-
-        const created = await createOrder({
-          shopId: shop.id,
-          customerName: customerName.trim(),
+        uploadedFiles.push({
           filePath: path,
           fileName: file.name.slice(0, 200),
           mimeType: fileMimes[i],
           pages: filePages[i],
-          copies,
-          colorMode,
-          sides,
         })
-        return created
-      })
-      const createdOrders = await Promise.all(orderPromises)
+      }
 
-      const orderNums = createdOrders.map((o) => o.order_no)
-      const ids = createdOrders.map((o) => o.id)
-      setOrderIds(ids)
-      setOrderNo(orderNums[0] || 0)
-      setStatuses(createdOrders.map((o) => o.status))
+      const created = await createRequest({
+        shopId: shop.id,
+        customerName: customerName.trim(),
+        copies,
+        colorMode,
+        sides,
+        files: uploadedFiles,
+      })
+
+      const rid = created[0]?.request_id || ''
+      const rno = created[0]?.request_no || 0
+      setRequestId(rid)
+      setRequestNo(rno)
+      setStatuses(created.map((o) => o.status))
       setStage('sent')
 
-      // Save file info for status view
-      const fileInfo = createdOrders.map((_, i) => ({ name: files[i].name, pages: filePages[i] }))
+      const fileInfo = created.map((_, i) => ({ name: files[i].name, pages: filePages[i] }))
       sessionStorage.setItem(savedKey(shop.id), JSON.stringify({
         customerName: customerName.trim(),
         totalPages,
@@ -235,7 +232,8 @@ export default function Shop({ shopId }: { shopId: string }) {
         colorMode,
         sides,
         files: fileInfo,
-        orderNo: orderNums[0]
+        requestId: rid,
+        requestNo: rno,
       }))
     } catch (e) {
       setError(errorText(e))
@@ -250,10 +248,11 @@ export default function Shop({ shopId }: { shopId: string }) {
     setFilePages([])
     setTotalPages(0)
     setSavedFiles([])
+    setRequestId('')
+    setRequestNo(0)
     setCopies(1)
     setColorMode('bw')
     setSides('single')
-    setOrderNo(0)
     setError('')
     setFileError('')
     setStage('form')
@@ -311,26 +310,44 @@ export default function Shop({ shopId }: { shopId: string }) {
   )
 
   if (stage === 'sent') {
+    const overall: OrderStatus | 'processing' =
+      statuses.length === 0
+        ? 'waiting'
+        : statuses.every((s) => s === 'waiting')
+          ? 'waiting'
+          : statuses.some((s) => s === 'printing')
+            ? 'printing'
+            : statuses.every((s) => s === 'printed')
+              ? 'printed'
+              : statuses.every((s) => s === 'denied')
+                ? 'denied'
+                : statuses.some((s) => s === 'failed')
+                  ? 'failed'
+                  : 'processing'
+    const overallLine =
+      overall === 'processing' ? 'Part of your request is done. Please ask the shop.' : statusLine(overall as OrderStatus)
     return (
       <main className="page">
         <div className="wrap">
           <p className="eyebrow">{shop.name}</p>
           <section className="card">
             <p className="muted" style={{ marginBottom: 4 }}>
-              Order number
+              Request number
             </p>
-            <div className="order-no">#{orderNo}</div>
-            <p className="small muted" style={{ marginTop: 12 }}>
-              {orderIds.length} {orderIds.length === 1 ? 'file' : 'files'} uploaded. Each file is a separate order. The shop will approve and print them.
-            </p>
+            <div className="order-no">#{requestNo}</div>
+            <div className="order-top" style={{ marginTop: 8 }}>
+              <span className={`badge ${overall === 'processing' ? 'printing' : overall}`}>{overallLine}</span>
+            </div>
             {savedFiles.length > 0 && (
               <ul className="order-list" style={{ marginTop: 10 }}>
                 {savedFiles.map((f, i) => (
                   <li className="order-item" key={i}>
                     <div className="order-top">
-                      <span className="file-name">{f.name}</span>
+                      <span className="file-name">
+                        {requestNo}.{i + 1} {f.name}
+                      </span>
                       <span className={`badge ${statuses[i] || 'waiting'}`}>
-                        {statusLine(statuses[i] || 'waiting')}
+                        {statuses[i] ? statusLine(statuses[i]) : 'Waiting for the shop.'}
                       </span>
                     </div>
                     <div className="order-meta">

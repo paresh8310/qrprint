@@ -35,6 +35,21 @@ export type Order = {
   printed_at: string | null
   denied_at: string | null
   file_deleted_at: string | null
+  request_id: string
+  request_no: number
+  file_index: number
+}
+
+export type RequestGroup = {
+  request_id: string
+  request_no: number
+  customer_name: string
+  copies: number
+  color_mode: 'bw' | 'color'
+  sides: 'single' | 'duplex'
+  created_at: string
+  total_pages: number
+  files: Order[]
 }
 
 export type CreatedOrder = {
@@ -91,6 +106,88 @@ export async function createOrder(input: {
   const created = ((data ?? []) as CreatedOrder[])[0]
   if (!created) throw new Error('Order was not created. Please try again.')
   return created
+}
+
+export async function createRequest(input: {
+  shopId: string
+  customerName: string
+  copies: number
+  colorMode: 'bw' | 'color'
+  sides: 'single' | 'duplex'
+  files: Array<{ filePath: string; fileName: string; mimeType: string; pages: number }>
+}): Promise<Array<{ id: string; order_no: number; request_id: string; request_no: number; file_index: number; status: OrderStatus; created_at: string }>> {
+  const { data, error } = await supabase.rpc('create_request', {
+    p_shop_id: input.shopId,
+    p_customer_name: input.customerName,
+    p_copies: input.copies,
+    p_color_mode: input.colorMode,
+    p_sides: input.sides,
+    p_file_paths: input.files.map((f) => f.filePath),
+    p_file_names: input.files.map((f) => f.fileName),
+    p_mime_types: input.files.map((f) => f.mimeType),
+    p_pages: input.files.map((f) => f.pages),
+  })
+  if (error) throw new Error(rpcError(error))
+  return (data ?? []) as Array<{ id: string; order_no: number; request_id: string; request_no: number; file_index: number; status: OrderStatus; created_at: string }>
+}
+
+export async function approveRequest(requestId: string): Promise<boolean> {
+  const { data, error } = await supabase.rpc('approve_request', { p_request_id: requestId })
+  if (error) throw new Error(rpcError(error))
+  return Boolean(data)
+}
+
+export async function denyRequest(requestId: string): Promise<boolean> {
+  const { data, error } = await supabase.rpc('deny_request', { p_request_id: requestId })
+  if (error) throw new Error(rpcError(error))
+  return Boolean(data)
+}
+
+export async function claimRequestForBrowser(requestId: string): Promise<boolean> {
+  const { data, error } = await supabase.rpc('claim_request_for_browser', { p_request_id: requestId })
+  if (error) throw new Error(rpcError(error))
+  return Boolean(data)
+}
+
+export async function getRequest(requestId: string): Promise<Array<{
+  request_id: string
+  request_no: number
+  customer_name: string
+  copies: number
+  color_mode: 'bw' | 'color'
+  sides: 'single' | 'duplex'
+  created_at: string
+  total_pages: number
+  file_index: number
+  file_name: string
+  pages: number
+  status: OrderStatus
+  order_id: string
+}> | null> {
+  const { data, error } = await supabase.rpc('get_request', { p_request_id: requestId })
+  if (error) throw new Error(rpcError(error))
+  const rows = (data ?? []) as Array<{
+    request_id: string
+    request_no: number
+    customer_name: string
+    copies: number
+    color_mode: 'bw' | 'color'
+    sides: 'single' | 'duplex'
+    created_at: string
+    total_pages: number
+    file_index: number
+    file_name: string
+    pages: number
+    status: OrderStatus
+    order_id: string
+  }>
+  return rows.length ? rows : null
+}
+
+export async function finishOrder(orderId: string, result: 'printed' | 'cancelled' | 'failed', error?: string | null): Promise<boolean> {
+  const { data, error: e } = await supabase.rpc('finish_order', { p_order_id: orderId, p_result: result, p_error: error ?? null })
+  if (e) throw new Error(rpcError(e))
+  return Boolean(data)
 }
 
 export async function getOrder(
