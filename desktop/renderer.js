@@ -82,7 +82,9 @@ function renderOrders(list) {
     const top = document.createElement('div')
     top.className = 'order-top'
     const num = document.createElement('b')
-    num.textContent = `#${order.order_no} - ${order.customer_name}`
+    const reqNo = order.request_no || order.order_no
+    const idx = order.file_index || 1
+    num.textContent = `#${reqNo}.${idx} - ${order.customer_name}`
     const badge = document.createElement('span')
     badge.className = `badge ${order.status}`
     badge.textContent = STATUS_LABEL[order.status] || order.status
