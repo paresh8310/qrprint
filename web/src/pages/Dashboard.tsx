@@ -47,7 +47,7 @@ function canOpen(o: Order): boolean {
 }
 
 function escapeHtml(value: string): string {
-  return value.replace(/[&<>"']/g, (c) => {
+  return value.replace(/[&<>\"']/g, (c) => {
     const map: Record<string, string> = {
       '&': '&amp;',
       '<': '&lt;',
@@ -62,7 +62,6 @@ function escapeHtml(value: string): string {
 function groupOrders(orders: Order[]): RequestGroup[] {
   const map = new Map<string, RequestGroup>()
   for (const o of orders) {
-   
     const key = o.request_id || o.id
     let g = map.get(key)
     if (!g) {
@@ -309,7 +308,7 @@ export default function Dashboard() {
       'window.onload=function(){var b=document.getElementById("print-btn");if(b)b.onclick=doPrint;setTimeout(doPrint,1500)};' +
       'window.onafterprint=function(){if(printed)return;printed=true;if(window.opener)window.opener.postMessage({type:"qrprint-printed",requestId:' +
       JSON.stringify(g.request_id) +
-      '},"*")};' +
+      '}, "*")};' +
       '</script></body></html>'
 
     win.document.open()
