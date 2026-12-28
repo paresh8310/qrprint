@@ -41,9 +41,12 @@ export default function Login() {
   return (
     <main className="page">
       <div className="wrap">
-        <p className="eyebrow">Shop login</p>
-        <h1>Shop dashboard</h1>
-        <p className="muted">Use the login and password given to you by the admin.</p>
+        <div className="hero">
+          <span className="emoji">👋</span>
+          <p className="eyebrow">Shop login</p>
+          <h1>Welcome back!</h1>
+          <p className="muted">Use the login and password given to you by the admin.</p>
+        </div>
 
         {error && <p className="alert error">{error}</p>}
 
@@ -71,7 +74,7 @@ export default function Login() {
             />
           </div>
           <button className="btn" type="submit" disabled={busy}>
-            {busy ? 'Checking...' : 'Log in'}
+            {busy ? <><span className="spinner" /> Checking...</> : 'Log in'}
           </button>
         </form>
 
