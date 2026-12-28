@@ -2,12 +2,15 @@ export default function Home() {
   return (
     <main className="page">
       <div className="wrap">
-        <p className="eyebrow">QRPrint</p>
-        <h1>Print from your phone at your local xerox shop.</h1>
-        <p className="muted">
-          Scan the shop QR code, upload a file, and collect your pages at the counter. No payment
-          in the app.
-        </p>
+        <div className="hero">
+          <span className="emoji">🖨️</span>
+          <p className="eyebrow">QRPrint</p>
+          <h1>Print from your phone at your local xerox shop.</h1>
+          <p className="muted">
+            Scan the shop QR code, upload a file, and collect your pages at the counter. No payment
+            in the app.
+          </p>
+        </div>
 
         <section className="card">
           <h2>For xerox shops</h2>
