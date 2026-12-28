@@ -81,7 +81,7 @@ export default function Admin() {
         new_password: newPassword,
       })
       setNotice(
-        `Shop "${res.shop.name}" created. Login: ${res.shop.login}. Give the login and password to the shop owner.`,
+        `Shop "${res.shop.name}" created. Login: ${res.shop.login}. Give the login and password to the shop owner.`
       )
       setName('')
       setAddress('')
@@ -143,7 +143,6 @@ export default function Admin() {
           <p className="eyebrow">Admin</p>
           <h1>Admin login</h1>
           <p className="muted">Only the app owner can use this page.</p>
-
           {error && <p className="alert error">{error}</p>}
 
           <form className="card" onSubmit={loginAdmin}>
@@ -170,7 +169,7 @@ export default function Admin() {
               />
             </div>
             <button className="btn" type="submit" disabled={busy}>
-              {busy ? 'Checking...' : 'Log in'}
+              {busy ? <><span className="spinner" /> Checking...</> : 'Log in'}
             </button>
           </form>
 
@@ -200,12 +199,7 @@ export default function Admin() {
           </div>
           <div className="field">
             <label htmlFor="shop-address">Shop address</label>
-            <input
-              id="shop-address"
-              type="text"
-              value={address}
-              onChange={(e) => setAddress(e.target.value)}
-            />
+            <input id="shop-address" type="text" value={address} onChange={(e) => setAddress(e.target.value)} />
           </div>
           <div className="field">
             <label htmlFor="shop-city">City</label>
@@ -234,7 +228,7 @@ export default function Admin() {
             />
           </div>
           <button className="btn" type="submit" disabled={busy}>
-            {busy ? 'Saving...' : 'Create shop'}
+            {busy ? <><span className="spinner" /> Saving...</> : 'Create shop'}
           </button>
         </form>
 
@@ -245,7 +239,7 @@ export default function Admin() {
           ) : (
             <ul className="order-list">
               {shops.map((shop) => (
-                <li className="order-item" key={shop.id}>
+                <li className="shop-card order-item" key={shop.id}>
                   <div className="order-top">
                     <b>{shop.name}</b>
                     <span className={`badge ${shop.active ? 'printed' : 'denied'}`}>
@@ -316,9 +310,7 @@ export default function Admin() {
         </section>
 
         <div className="row">
-          <a className="btn secondary" href="#/">
-            Home
-          </a>
+          <a className="btn secondary" href="#/">Home</a>
           <button className="btn secondary" type="button" onClick={signOutAdmin}>
             Sign out
           </button>
