@@ -27,7 +27,7 @@ type SavedOrder = {
   copies: number
   colorMode: 'bw' | 'color'
   sides: 'single' | 'duplex'
-  files: Array<{name: string; pages: number}>
+  files: Array<{ name: string; pages: number }>
   requestId: string
   requestNo: number
 }
@@ -77,7 +77,7 @@ export default function Shop({ shopId }: { shopId: string }) {
   const [requestId, setRequestId] = useState('')
   const [requestNo, setRequestNo] = useState(0)
   const [statuses, setStatuses] = useState<OrderStatus[]>([])
-  const [savedFiles, setSavedFiles] = useState<Array<{name: string; pages: number}>>([])
+  const [savedFiles, setSavedFiles] = useState<Array<{ name: string; pages: number }>>([])
 
   useEffect(() => {
     let alive = true
@@ -235,6 +235,9 @@ export default function Shop({ shopId }: { shopId: string }) {
         requestId: rid,
         requestNo: rno,
       }))
+
+      // Tiny success pulse (CSS handles via badge animation)
+      // No-op placeholder to keep the flow; reduced-motion respected by CSS.
     } catch (e) {
       setError(errorText(e))
       setStage('form')
@@ -284,6 +287,23 @@ export default function Shop({ shopId }: { shopId: string }) {
     )
   }
 
+  const overall: OrderStatus | 'processing' =
+    statuses.length === 0
+      ? 'waiting'
+      : statuses.every((s) => s === 'waiting')
+        ? 'waiting'
+        : statuses.some((s) => s === 'printing')
+          ? 'printing'
+          : statuses.every((s) => s === 'printed')
+            ? 'printed'
+            : statuses.every((s) => s === 'denied')
+              ? 'denied'
+              : statuses.some((s) => s === 'failed')
+                ? 'failed'
+                : 'processing'
+  const overallLine =
+    overall === 'processing' ? 'Part of your request is done. Please ask the shop.' : statusLine(overall as OrderStatus)
+
   const summary = (
     <div className="summary-box">
       <div>
@@ -310,33 +330,22 @@ export default function Shop({ shopId }: { shopId: string }) {
   )
 
   if (stage === 'sent') {
-    const overall: OrderStatus | 'processing' =
-      statuses.length === 0
-        ? 'waiting'
-        : statuses.every((s) => s === 'waiting')
-          ? 'waiting'
-          : statuses.some((s) => s === 'printing')
-            ? 'printing'
-            : statuses.every((s) => s === 'printed')
-              ? 'printed'
-              : statuses.every((s) => s === 'denied')
-                ? 'denied'
-                : statuses.some((s) => s === 'failed')
-                  ? 'failed'
-                  : 'processing'
-    const overallLine =
-      overall === 'processing' ? 'Part of your request is done. Please ask the shop.' : statusLine(overall as OrderStatus)
     return (
       <main className="page">
         <div className="wrap">
           <p className="eyebrow">{shop.name}</p>
+
           <section className="card">
-            <p className="muted" style={{ marginBottom: 4 }}>
+            <p className="muted" style={{ marginBottom: 6 }}>
               Request number
             </p>
-            <div className="order-no">#{requestNo}</div>
-            <div className="order-top" style={{ marginTop: 8 }}>
-              <span className={`badge ${overall === 'processing' ? 'printing' : overall}`}>{overallLine}</span>
+            <div className="order-no" style={{ fontSize: '52px', fontWeight: '900', margin: '6px 0 12px', background: 'linear-gradient(135deg,#6366f1 0%,#ec4899 100%)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent', lineHeight: '1', marginBottom: '8px' }}>
+              #{requestNo}
+            </div>
+            <div style={{ marginTop: 8 }}>
+              <span className={`badge ${overall === 'processing' ? 'printing' : overall}`}>
+                {overallLine}
+              </span>
             </div>
             {savedFiles.length > 0 && (
               <ul className="order-list" style={{ marginTop: 10 }}>
@@ -358,10 +367,15 @@ export default function Shop({ shopId }: { shopId: string }) {
               </ul>
             )}
             {summary}
-            <p className="small muted" style={{ marginTop: 12 }}>
+            <p className="small muted" style={{ marginTop: 10 }}>
               Keep this page open. The status updates by itself.
             </p>
-            <button className="btn secondary" type="button" onClick={reset} style={{ marginTop: 8 }}>
+            <button
+              className="btn secondary"
+              type="button"
+              onClick={reset}
+              style={{ marginTop: 8 }}
+            >
               Send another file
             </button>
           </section>
@@ -377,10 +391,11 @@ export default function Shop({ shopId }: { shopId: string }) {
       <div className="wrap">
         <p className="eyebrow">Print at</p>
         <h1>{shop.name}</h1>
-        <p className="muted">Upload your files. The shop will approve and print them.</p>
+        <p className="muted">
+          Upload your files. The shop will approve and print them.
+        </p>
 
         {error && <p className="alert error">{error}</p>}
-
         <section className="card">
           <div className="field">
             <label htmlFor="customer-name">Your name</label>
@@ -413,17 +428,17 @@ export default function Shop({ shopId }: { shopId: string }) {
                 id="file"
                 type="file"
                 multiple
-                accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
+                accept=".pdf,.png,.jpg,.jpeg,application/pdf,image.png,image/jpeg"
                 onChange={onFileChange}
               />
             </label>
             {fileError && (
-              <p className="alert error" style={{ marginTop: 10, marginBottom: 0 }}>
+              <p className="alert error" style={{ marginTop: 8, marginBottom: 0 }}>
                 {fileError}
               </p>
             )}
             {files.length > 0 && (
-              <ul className="order-list" style={{ marginTop: 10 }}>
+              <ul className="order-list" style={{ marginTop: 8 }}>
                 {files.map((f, i) => (
                   <li className="order-item" key={i}>
                     <div className="order-top">
@@ -433,11 +448,10 @@ export default function Shop({ shopId }: { shopId: string }) {
                         className="btn danger small-btn"
                         style={{ marginLeft: 'auto' }}
                         onClick={() => {
-                          const removedPages = filePages[i]
                           setFiles((prev) => prev.filter((_, idx) => idx !== i))
                           setFileMimes((prev) => prev.filter((_, idx) => idx !== i))
                           setFilePages((prev) => prev.filter((_, idx) => idx !== i))
-                          setTotalPages((prev) => Math.max(0, prev - removedPages))
+                          setTotalPages((prev) => Math.max(0, prev - filePages[i]))
                         }}
                       >
                         Remove
@@ -524,19 +538,18 @@ export default function Shop({ shopId }: { shopId: string }) {
                 ))}
               </ul>
               <p className="order-meta"><b>Total pages: {totalPages}</b></p>
-              {summary}
             </div>
           )}
-        </section>
 
-        <button
-          className="btn"
-          type="button"
-          disabled={busy || !customerName.trim() || totalPages < 1}
-          onClick={submit}
-        >
-          {busy ? 'Sending to shop...' : 'Send to shop'}
-        </button>
+          <button
+            className={busy ? 'btn secondary' : 'btn'}
+            type="button"
+            disabled={busy || !customerName.trim() || totalPages < 1}
+            onClick={submit}
+          >
+            {busy ? <><span className="spinner" /> Sending to shop...</> : 'Send to shop'}
+          </button>
+        </section>
       </div>
     </main>
   )
