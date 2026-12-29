@@ -1,1 +1,1 @@
-Hello from tool
+PLACEHOLDER_WILL_REPLACE
