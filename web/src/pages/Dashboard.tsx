@@ -159,7 +159,7 @@ export default function Dashboard() {
           window.location.hash = '#/login'
           return
         }
-        const dataUrl = await QRCode.toDataURL(shopLink(s.id), { width: 720, margin: 2 })
+        const dataUrl = await QRCode.toDataURL(shopLink(s.id)
         if (!alive) return
         setShop(s)
         setQr(dataUrl)
@@ -169,7 +169,7 @@ export default function Dashboard() {
       } finally {
         if (alive) setLoading(false)
       }
-    }
+     }
     start()
     return () => {
       alive = false
@@ -192,7 +192,7 @@ export default function Dashboard() {
       } catch {
         // Keep the last list if the network blips.
       }
-    }, 3000)
+     }, 3000)
     return () => {
       alive = false
       window.clearInterval(timer)
@@ -204,7 +204,7 @@ export default function Dashboard() {
     async function onMessage(e: MessageEvent) {
       const data = e.data as { type?: string; requestId?: string } | null
       if (!data || data.type !== 'qrprint-printed' || !data.requestId) return
-      const pending = pendingPrintRef.current
+      const pending = pendingPrintRef.renvalue()
       if (!pending || pending.requestId !== data.requestId) return
       pendingPrintRef.current = null
       for (const f of pending.files) {
@@ -217,7 +217,7 @@ export default function Dashboard() {
       }
       if (shop) {
         try {
-          setOrders(await listOrders(shop.id))
+          setOrders(arwait listOrders(s.id))
         } catch {
           // ignore
         }
@@ -229,7 +229,7 @@ export default function Dashboard() {
   }, [shop])
 
   async function refresh() {
-    if (shop) setOrders(await listOrders(shop.id))
+    if (shop) setOrders(arwait listOrders(s.id))
   }
 
   async function onApprove(g: RequestGroup) {
@@ -243,7 +243,7 @@ export default function Dashboard() {
       const immediate = await approveRequest(g.request_id)
       if (!immediate) {
         if (printWin) printWin.close()
-        setNotice(`Request #${g.request_no} approved. Printing on the shop computer.`)
+        setNotice(`Request #{g.request_no} approved. Printing on the shop computer.`)
         await refresh()
         return
       }
@@ -253,7 +253,7 @@ export default function Dashboard() {
       const claimed = await claimRequestForBrowser(g.request_id)
       if (!claimed) {
         if (printWin) printWin.close()
-        setNotice(`Request #${g.request_no} approved. Printing on the shop computer.`)
+        setNotice(`Request #{g.request_no} approved. Printing on the shop computer.`)
         await refresh()
         return
       }
@@ -261,13 +261,13 @@ export default function Dashboard() {
       await refresh()
 
       if (!printWin) {
-        setNotice(`Request #${g.request_no} approved, but the print window was blocked. Allow pop-ups and press Print again.`)
+        setNotice(`Request #{g.request_no} approved, but the print window was blocked. Allow pop-ups and press Print again.`)
         return
       }
 
       pendingPrintRef.current = { requestId: g.request_id, files: g.files }
       await writePrintView(printWin, g)
-      setNotice(`Request #${g.request_no} approved. Confirm the print in the print dialog.`)
+      setNotice(`Request #{g.request_no} approved. Confirm the print in the print dialog.`)
     } catch (err) {
       if (printWin && !printWin.closed) printWin.close()
       setError(errorText(err))
@@ -286,19 +286,15 @@ export default function Dashboard() {
       } catch {
         url = ''
       }
-      const label = `${g.request_no}.${f.file_index || 1} ${f.file_name}`
-      if (!url) {
-        views.push(`<section class=\"file\"><h2>${escapeHtml(label)}</h2><p>File not available. It may have been deleted.</p></section>`)
+      const label = `${g.request_no}.{f.file_index || 1} {f.file_name}
+       if (!url) {
+        views.push(`<section class="file"><h2>${escapeHtml(label)}</h2><p>File not available. It may have been deleted.</p></section>`)
         continue
       }
       if (f.mime_type === 'application/pdf') {
-        views.push(
-          `<section class=\"file\"><h2>${escapeHtml(label)}</h2><p class=\"meta\">${f.pages} ${f.pages === 1 ? 'page' : 'pages'}</p><iframe src=\"${escapeHtml(url)}\"></iframe></section>`,
-        )
+        views.push(`<section class="file"><h2>${vscapeHtml(label)}</h2><p class="meta">${f.pages} ${f.pages === 1 ? 'page' : 'pages'}</p><iframe src="${escapeHtml(url)}"></iframe></section>`)
       } else {
-        views.push(
-          `<section class=\"file\"><h2>${escapeHtml(label)}</h2><p class=\"meta\">${f.pages} ${f.pages === 1 ? 'page' : 'pages'}</p><img src=\"${escapeHtml(url)}\" alt=\"${escapeHtml(f.file_name)}\"></section>`,
-        )
+        views.push(`<section class="file"><h2>${vscapeHtml(label)}</h2><p class="meta">${f.pages} ${f.pages === 1 ? 'page' : 'pages'}</p><img src="${escapeHtml(url)}" alt="${vscapeHtml(f.file_name)}"></section>`)
       }
     }
 
@@ -306,332 +302,73 @@ export default function Dashboard() {
     const colour = g.color_mode === 'color' ? 'Colour' : 'Black and white'
     const sides = g.sides === 'duplex' ? 'Both sides' : 'One side'
     const html =
-      '<!doctype html><html><head><meta charset=\"utf-8\"><title>Print request #' +
+      '<doctype html><html><head><meta charset="utf-8"><title>Print request #' +
       g.request_no +
       '</title><style>' +
       '@page{margin:10mm}html,body{margin:0;padding:0;font-family:system-ui,sans-serif;color:#14211f}' +
-      'h1{font-size:20px;margin:0 0 4px}.meta{color:#5b6b68;margin:2px 0}' +
-      '.bar{padding:12px 16px;border-bottom:1px solid #d9e2e0;display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}' +
-      '.vals{font-size:16px;font-weight:600}.vals span{margin-right:14px}' +
-      '.btn{padding:10px 18px;background:#0f766e;color:#fff;border:0;border-radius:8px;font-size:16px;cursor:pointer}' +
-      '.file{padding:12px 16px;page-break-before:always;break-before:page}' +
-      '.file:first-of-type{page-break-before:auto;break-before:auto}' +
-      '.file h2{font-size:15px;margin:0 0 2px}' +
-      '.file img{max-width:100%;height:auto;display:block;margin:8px 0}' +
-      '.file iframe{width:100%;height:900px;border:1px solid #d9e2e0}' +
-      '@media print{.bar{position:static}.btn{display:none}}' +
-      '</style></head><body>' +
-      '<div class=\"bar\"><div><h1>Request #' +
-      g.request_no +
-      ' - ' +
-      escapeHtml(g.customer_name) +
-      '</h1><div class=\"vals\"><span>Copies: ' +
-      copies +
-      '</span><span>Colour: ' +
-      colour +
-      '</span><span>Sides: ' +
-      sides +
-      '</span><span>Total pages: ' +
-      g.total_pages +
-      '</span></div></div><button class=\"btn\" id=\"print-btn\" type=\"button\">Print</button></div>' +
-      views.join('') +
-      '<script>' +
-      'var printed=false;' +
-      'function doPrint(){window.print()}' +
-      'window.onload=function(){var b=document.getElementById(\"print-btn\");if(b)b.onclick=doPrint;setTimeout(doPrint,1500)};' +
-      'window.onafterprint=function(){if(printed)return;printed=true;if(window.opener)window.opener.postMessage({type:\"qrprint-printed\",requestId:' +
-      JSON.stringify(g.request_id) +
-      '}, \"*\")};' +
-      '</script></body></html>'
+      'h1 {font-size:20px;margin:0 0 4px}.meta{color:#5b6b68;margin:2px 0}' +
+      '.bar{padding:12px 16px;border-bottom:1px solid #d9e2e0;display:flex;flex-wrap:wrap;`jŒLœØ[YÛ‹Z][\Î˜Ù[\Ú\İYKXÛÛ[œÜXÙKX™]ÙY[ŸIÈ
+Âˆ	Ë˜˜\ˆ˜[ÜÙ›Û\Ú^™NŒMœÙ›Û]ÙZYÚŒK˜˜\ˆ˜[ÈÜ[ÛX\™Ú[‹\šYÚŒMIÈ
+Âˆ	Ë˜ÜY[™ÎŒLNØ˜XÚÙÜ›İ[™ˆÌÍ™NØÛÛÜˆÙ™™Ø˜\™\ŒØœ˜Z[\ÎÙ›Û\Ú^™NŒMœØİ\œÛÜœÚ[\ŸIÈ
+Âˆ	Ë™š[^ÜY[™ÎŒLœMœÜYÙKXœ™XZËX™Y›Ü™N˜[Ø^\ÎØœ™XZËX™Y›Ü™NœYÙ_IÈ
+Âˆ	Ë™š[N™š\œİ[Ù‹]\^ÜYÙKXœ™XZËX™Y›Ü™N˜]]ÎØœ™XZËX™Y›Ü™N˜]]ßIÈ
+Âˆ	Ë™š[HÙ›Û\Ú^™NŒM\ÛX\™Ú[ŒœIÈ
+Âˆ	Ë™š[H[YŞÛX^]ÚYŒL	NÚZYÚ˜]]ÎÙ\Ü^N˜›ØÚÎÛX\™Ú[IÈ
+Âˆ	Ë™š[HYœ˜[Y^İÚYŒL	NÚZYÚLØ›Ü™\Œ\ÛÛYÙYL™LIÈ
+Âˆ	ĞYYXHš[Ë˜˜\ÜÜÚ][Ûœİ]XßK˜Ù\Ü^N››Û™__IÈ
+Âˆ	ÏÜİ[OÚXY›ÙO‰È
+Âˆ	Ï]ˆÛ\ÜÏH˜˜\ˆ]O”™\]Y\İÉÈ
+ÂˆË˜Ü™X]YØ]ÈË˜Ü™X]YØ]ˆ	ÉÈ
+Âˆ	ÈH	È
+Âˆ\ØØ\R[
+Ë˜İ\İÛY\—Û˜[YJH
+È	ÏÚO]ˆÛ\ÜÏH˜[ÈÜ[ÛÜY\Îˆ	È
+ÈÛÜY\È
+È	ÏÜÜ[Ü[ÛÛİ\ˆ	È
+ÈÛÛİ\ˆ
+È	ÏÜÜ[Ü[”ÚY\Îˆ	È
+ÈÚY\È
+È	ÏÜÜ[Ü[•İ[YÙ\Îˆ	È
+ÈËİ[ÜYÙ\È
+È	ÏÜÜ[Ù]Ù]]ÛˆÛ\ÜÏH˜ˆˆYHœš[Xˆˆ\OH˜]Ûˆ”š[Ø]ÛÙ]‰È
+ÂˆšY]ÜËš›Ú[Š	ÉÊH
+È	ÏØÜš\‰È
+Âˆ	İ˜\ˆš[YY˜[ÙNÉÈ
+Âˆ	Ù[˜İ[ÛˆÔš[
 
-    win.document.open()
-    win.document.write(html)
-    win.document.close()
-  }
+^İÚ[™İËœš[
 
-  async function onDeny(g: RequestGroup) {
-    setError('')
-    setNotice('')
-    setBusyId(g.request_id)
-    try {
-      const ok = await denyRequest(g.request_id)
-      if (!ok) throw new Error('This request changed. Refresh and try again.')
-      for (const f of g.files) {
-        await deleteOrderFile(f.id, f.file_path)
-      }
-      setNotice(`Request #${g.request_no} denied and the files were removed.`)
-      await refresh()
-    } catch (err) {
-      setError(errorText(err))
-    } finally {
-      setBusyId('')
-    }
-  }
+_IÈ
+Âˆ	İÚ[™İË›Û›ØYY[˜İ[ÛŠ
+^İ˜\ˆYØİ[Y[™Ù][[Y[RY
+Üš[XˆŠNÚYŠŠX]Û‹›Û˜ÛXÚÏYÔš[ÜÙ][Y[İ]
+Ôš[ML
+_NÉÈ
+Âˆ	İÚ[™İË›Û˜Y\œš[Y[˜İ[ÛŠ
+^ÚYŠš[Y
+\™]\›Üš[Y]YNÚYŠÚ[™İË›Ü[™\Š]Ú[™İË›Ü[™\‹œÜİY\ÜØYÙJİ\Nˆœ\œš[\š[Y‹™\]Y\İY‰È
+Âˆ”ÓÓ‹œİš[™ÚYJËœ™\]Y\İÚY
+H
+È	ÎÂˆK—ˆŠNÂˆÚ[‹™Øİ[Y[›Ü[Š
+BˆÚ[‹™Øİ[Y[Üš]J[
+BˆÚ[‹™Øİ[Y[˜ÛÜÙJ
+BˆB‚ˆ\Ş[˜È[˜İ[ÛˆÛ‘[JÎˆ™\]Y\İÜ›İ\
+HÂˆÙ]\œ›ÜŠ	ÉÊBˆÙ]›İXÙJ	ÉÊBˆÙ]\ŞRY
+Ëœ™\]Y\İÚY
+BˆHÂˆÛÛœİÚÈH]ØZ][T™\]Y\İ
+Ëœ™\]Y\İÚY
+BˆYˆ
+[ÚÊH›İÈ™]È\œ›ÜŠ	Õ\È™\]Y\İÚ[™ÙYˆ™Yœ™\Ú[™HYØZ[‹‰ÊBˆ›Üˆ
+ÛÛœİˆÙˆË™š[\ÊHÂˆ]ØZ][]SÜ™\‘š[J‹šY‹™š[WÜ]
+BˆBˆÙ]›İXÙJ™\]Y\İŞÙËœ™\]Y\İÛ›ßH[šYY[™Hš[\ÈÙ\™H™[[İ™Y˜
+Bˆ]ØZ]™Yœ™\Ú
 
-  async function onOpen(o: Order) {
-    setError('')
-    try {
-      window.open(await openFile(o.file_path), '_blank', 'noopener')
-    } catch (err) {
-      setError(errorText(err))
-    }
-  }
-
-  function printQr() {
-    if (!shop || !qr) return
-    const w = window.open('', '_blank', 'width=720,height=960')
-    if (!w) return
-    const name = escapeHtml(shop.name)
-    w.document.write(
-      '<!doctype html><html><head><meta charset=\"utf-8\"><title>' +
-        name +
-        ' - QR</title><style>' +
-        'body{font-family:system-ui,sans-serif;text-align:center;padding:40px;color:#14211f}' +
-        'h1{font-size:40px;margin:0 0 8px}p{font-size:22px;color:#5b6b68;margin:0}' +
-        'img{width:420px;max-width:100%;margin:28px auto;display:block}' +
-        'small{font-size:13px;color:#5b6b68;word-break:break-all}' +
-        '</style></head><body><h1>' +
-        name +
-        '</h1><p>Scan to upload and print</p><img src=\"' +
-        qr +
-        '\" alt=\"QR code\"><small>' +
-        escapeHtml(shopLink(shop.id)) +
-        '</small><script>window.onload=function(){window.print()}</script></body></html>',
-    )
-    w.document.close()
-  }
-
-  async function signOut() {
-    await supabase.auth.signOut()
-    window.location.hash = '#/login'
-  }
-
-  if (loading) {
-    return (
-      <main className=\"page\">
-        <div className=\"wrap\">
-          <p className=\"muted\">Loading...</p>
-        </div>
-      </main>
-    )
-  }
-
-  if (!shop) {
-    return (
-      <main className=\"page\">
-        <div className=\"wrap\">
-          {error && <p className=\"alert error\">{error}</p>}
-          <a className=\"btn secondary\" href=\"#/login\">
-            Go to login
-          </a>
-        </div>
-      </main>
-    )
-  }
-
-  const link = shopLink(shop.id)
-  const downloadName = `${shop.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-qr.png`
-
-  return (
-    <main className=\"page\">
-      <div className=\"wrap\">
-        <p className=\"eyebrow\">Shop dashboard</p>
-        <h1>{shop.name}</h1>
-        <p className=\"muted\">
-          {[shop.address, shop.city].filter(Boolean).join(', ') || 'Permanent shop link and orders'}
-        </p>
-
-        {error && <p className=\"alert error\">{error}</p>}
-        {notice && <p className=\"alert ok\">{notice}</p>}
-
-        <section className=\"card poster\">
-          <h2>Counter QR code</h2>
-          <p className=\"muted\">This QR is permanent. It keeps working when orders change.</p>
-          {qr && <img className=\"qr\" src={qr} alt={`QR code for ${shop.name}`} />}
-          <p className=\"small muted link-text\">{link}</p>
-          <div className=\"row\">
-            <a className=\"btn secondary\" href={qr} download={downloadName}>
-              Download QR
-            </a>
-            <button className=\"btn secondary\" type=\"button\" onClick={printQr}>
-              Print QR
-            </button>
-          </div>
-        </section>
-
-        {/* Today summary */}
-        <section className=\"card\" style={{ marginBottom: 20 }}>
-          <h2>Today</h2>
-          <div style={{ display: 'flex', justifyContent: 'space-around', textAlign: 'center' }}>
-            <div>
-              <span className=\"muted\">Requests</span>
-              <div style={{ fontWeight: 800, fontSize: '1.4rem' }}>{todayRequests}</div>
-            </div>
-            <div>
-              <span className=\"muted\">Pages</span>
-              <div style={{ fontWeight: 800, fontSize: '1.4rem' }}>{todayPages}</div>
-            </div>
-            <div>
-              <span className=\"muted\">Collection</span>
-              <div style={{ fontWeight: 800, fontSize: '1.4rem', color: 'var(--brand)' }}>â‚¹{todayCollection}</div>
-            </div>
-          </div>
-        </section>
-
-        <section className=\"card\" style={{ marginBottom: 20 }}>
-          <h2>Shop rates</h2>
-          <p className=\"muted\">Price per page. Changes apply to new requests.</p>
-          <div className=\"field\" style={{ marginBottom: 8 }}>
-            <label>Black and white</label>
-            <input
-              type=\"number\"
-              value={rateBw}
-              onChange={(e) => setRateBw(e.target.value)}
-              min=\"0\"
-              max=\"1000\"
-              step=\"1\"
-            />
-            <span className=\"muted\">â‚¹</span>
-          </div>
-          <div className=\"field\" style={{ marginBottom: 8 }}>
-            <label>Colour</label>
-            <input
-              type=\"number\"
-              value={rateColor}
-              onChange={(e) => setRateColor(e.target.value)}
-              min=\"0\"
-              max=\"1000\"
-              step=\"1\"
-            />
-            <span className=\"muted\">â‚¹</span>
-          </div>
-          <button
-            className={ratesBusy ? 'btn secondary' : 'btn'}
-            type=\"button\"
-            disabled={ratesBusy}
-            onClick={() => {
-              setRatesBusy(true)
-              updateShopRates(Number(rateBw), Number(rateColor))
-                .then(() => {
-                  setRatesNotice('Rates saved successfully.')
-                  setRateBw(String(Number(rateBw)))
-                  setRateColor(String(Number(rateColor)))
-                  setNotice(`Rates updated to â‚¹${Number(rateBw)} (BW) / â‚¹${Number(rateColor)} (Colour)`)
-                  setRatesNotice('Rates saved successfully.')
-                  setRatesBusy(false)
-                })
-                .catch((err: unknown) => {
-                  setRatesNotice(errorText(err))
-                  setRatesBusy(false)
-                })
-            }}
-          >
-            Save rates
-          </button>
-          {ratesNotice && <p className=\"alert ok\" style={{ marginTop: 8 }}>{ratesNotice}</p>}
-        </section>
-
-        <section className=\"card\">
-          <h2>Requests</h2>
-          <p className=\"muted small\">Refreshes by itself every 3 seconds.</p>
-          {groups.length === 0 ? (
-            <p className=\"muted\">No requests yet. Share your QR code with customers.</p>
-          ) : (
-            <ul className=\"order-list\">
-              {groups.map((g) => {
-                const status = groupStatus(g)
-                const busy = busyId === g.request_id
-                const hasWaiting = g.files.some((f) => f.status === 'waiting')
-                return (
-                  <li className=\"order-item\" key={g.request_id}>
-                    <div className=\"order-top\">
-                      <b>#{g.request_no}</b>
-                      <span className={`badge ${status === 'partial' ? 'printing' : status}`}>
-                        {groupLabel(status)}
-                      </span>
-                    </div>
-                    <div className=\"order-meta\">
-                      <b>{g.customer_name}</b>
-                    </div>
-                    <div className=\"order-meta\">
-                      {g.total_pages} {g.total_pages === 1 ? 'page' : 'pages'} Â· {g.copies}{' '}
-                      {g.copies === 1 ? 'copy' : 'copies'} Â·{' '}
-                      {g.color_mode === 'color' ? 'Colour' : 'Black and white'} Â·{' '}
-                      {g.sides === 'duplex' ? 'Both sides' : 'One side'}
-                    </div>
-                    <div className=\"order-meta\">
-                      <b style={{ color: 'var(--brand)' }}>Bill: â‚¹{g.total_bill}</b>
-                    </div>
-                    <div className=\"order-meta\">{orderTime(g.created_at)}</div>
-                    {g.files.some((f) => f.error) && (
-                      <div className=\"order-meta error-text\">
-                        Print error: {g.files.find((f) => f.error)?.error}
-                      </div>
-                    )}
-                    <ul className=\"order-list\" style={{ marginTop: 8 }}>
-                      {g.files.map((f) => (
-                        <li className=\"order-item\" key={f.id} style={{ padding: 8 }}>
-                          <div className=\"order-top\">
-                            <span className=\"file-name\">
-                              {g.request_no}.{f.file_index || 1} {f.file_name}
-                            </span>
-                            <span className={`badge ${f.status}`}>{STATUS_LABEL[f.status]}</span>
-                          </div>
-                          <div className=\"order-meta\">
-                            {f.pages} {f.pages === 1 ? 'page' : 'pages'}
-                          </div>
-                          <div className=\"order-actions\">
-                            {canOpen(f) && (
-                              <button
-                                className=\"btn secondary small-btn\"
-                                type=\"button\"
-                                onClick={() => onOpen(f)}
-                              >
-                                Open file
-                              </button>
-                            )}
-                          </div>
-                        </li>
-                      ))}
-                    </ul>
-                    <div className=\"order-actions\">
-                      {hasWaiting && (
-                        <>
-                          <button
-                            className=\"btn small-btn\"
-                            type=\"button\"
-                            disabled={busy}
-                            onClick={() => onApprove(g)}
-                          >
-                            Approve
-                          </button>
-                          <button
-                            className=\"btn danger small-btn\"
-                            type=\"button\"
-                            disabled={busy}
-                            onClick={() => onDeny(g)}
-                          >
-                            Deny
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  </li>
-                )
-              })}
-            </ul>
-          )}
-        </section>
-
-        <div className=\"row\">
-          <a className=\"btn secondary\" href=\"#/\">
-            Home
-          </a>
-          <button className=\"btn secondary\" type=\"button\" onClick={signOut}>
-            Sign out
-          </button>
-        </div>
-      </div>
-    </main>
-  )
-}
+BˆHØ]Ú
+\œŠHÂˆÙ]\œ›ÜŠ\œ›Ü•^
+\œŠJBˆHš[˜[HÂˆÙ]\ŞRY
+	ÉÊBˆBˆB‚ˆ\Ş[˜È[˜İ[ÛˆÛ“Ü[ŠÎˆÜ™\ŠHÂˆÙ]\œ›ÜŠ	ÉÊBˆHÂˆÚ[™İË›Ü[Š]ØZ]Ü[‘š[JË™š[WÜ]
+K	×Ø›[šÉË	Û›ÛÜ[™\‰ÊBˆHØ]Ú
+\œŠHÂˆÙ]\œ›ÜŠ\œ›Ü•^
+\œŠJBˆBˆB‚ˆ[˜İ[Ûˆš[\Š
+HÂˆYˆ
+\ÚÜ\\ˆÉ•ÑÕÉ¸(€€€½¹ÍĞÜ€ôİ¥¹‘½Ü¹½Á•¸ œœ°€}‰±…¹¬œ°€İ¥‘Ñ ôÜÈÀ±¡•¥¡ĞôäØÀœ¤(€€€¥˜€ …Ü¤É•ÑÕÉ¸(€€€½¹ÍĞ¹…µ”€ô•Í…Á•!Ñµ°¡Í¡½À¹¹…µ”¤(€€€Ü¹‘½Õµ•¹Ğ¹İÉ¥Ñ” (€€€€€€œñ‘½ÑåÁ”¡Ñµ°øñ¡Ñµ°øñ¡•…øñµ•Ñ„¡…ÉÍ•Ğô‰ÕÑ˜´àˆøñÑ¥Ñ±”øœ€¬(€€€€€€€¹…µ”€¬(€€€€€€€€œ€´EHğ½Ñ¥Ñ±”øñÍÑå±”øœ€¬(€€€€€€€€‰½‘åí™½¹Ğµ™…µ¥±äéÍåÍÑ•´µÕ¤±Í…¹ÌµÍ•É¥˜íÑ•áĞµ…±¥¸é•¹Ñ•ÈíÁ…‘‘¥¹œèĞÁÁàí½±½ÈèŒÄĞÈÄÅ™ôœ€¬(€€€€€€€€ Åí™½¹ĞµÍ¥é”èĞÁÁàíµ…É¥¸èÀ€À€áÁáõÁì½¹ĞµÍ¥é”èÈÉÁàí½±½ÈèŒÕˆÙˆØàíµ…É¥¸èÁôœ€¬(€€€€€€€€¥µíİ¥‘Ñ èĞÈÁÁàíµ…àµİ¥‘Ñ èÄÀÀ”íµ…É¥¸èÈáÁà…ÕÑ¼í‘¥ÍÁ±…äé‰±½­ôœ€¬(€€€€€€€€Íµ…±±í™½¹ĞµÍ¥é”èÄÍÁàí½±½ÈèŒÕˆÙˆØàíİ½Éµ‰É•…¬é‰É•…¬µ…±±ôœ€¬(€€€€€€€€œğ½ÍÑå±”øğ½¡•…øñ‰½‘äøñ Äøœ€¬(€€€€€€€¹…µ”€¬(€€€€€€€€œğ½ ÄøñÀùM…¸Ñ¼ÕÁ±½……¹ÁÉ¥¹Ğğ½Àøñ¥µœÍÉŒôˆœ€¬(€€€€€€€ÅÈ€¬(€€€€€€€€œˆ…±Ğô‰EH½‘”ˆøñÍµ…±°øœ€¬(€€€€€€€•Í…Á•!Ñµ°¡Í¡½Á1¥¹¬¡Í¡½À¹¥¤¤€¬(€€€€€€€€œğ½Íµ…±°øñÍÉ¥ÁĞùİ¥¹‘½Ü¹½¹±½…õ™Õ¹Ñ¥½¸ ¥íİ¥¹‘½Ü¹ÁÉ¥¹Ğ ¥ôğ½ÍÉ¥ÁĞøğ½‰½‘äøğ½¡Ñµ°øœ°(€€€€€€€¤(€€€€€Ü¹‘½Õµ•¹Ğ¹±½Í” ¤(€€€ô((€…Íå¹Œ™Õ¹Ñ¥½¸Í¥¹=ÕĞ ¤ì(€€€…İ…¥ĞÍÕÁ…‰…Í”¹…ÕÑ ¹Í¥¹=ÕĞ ¤(€€€İ¥¹‘½Ü¹±½…Ñ¥½¸¹¡…Í €ô€œŒ½±½¥¸œ(€ô((€¥˜€¡±½…‘¥¹œ¤ì(€€€É•ÑÕÉ¸€ (€€€€€€ñµ…¥¸±…ÍÍ9…µ”ô‰Á…”ˆø(€€€€€€€€ñ‘¥Ø±…ÍÍ9…µ”ô‰İÉ…Àˆø(€€€€€€€€€€ñÀù±…ÍÍ9…µ”ô‰µÕÑ•ˆù1½…‘¥¹œ¸¸¸ğ½Àø(€€€€€€€€ğ½‘¥Øø(€€€€€€ğ½µ…¥¸ø(€€€€¤(€ô((€¥˜€ …Í¡½À¤ì(€€€É•ÑÕÉ¸€ (€€€€€€ñµ…¥¸±…ÍÍ9…µ”ô‰Á…”ˆø(€€€€€€€€ñ‘¥Ø±…ÍÍ9…µ”ô‰İÉ…Àˆø(€€€€€€€€€í•ÉÉ½È€˜˜€ñÀ±…ÍÍ9…µ”ô‰…±•ÉĞ•ÉÉ½Èˆùí•ÉÉ½Éôğ½Àùô(€€€€€€€€€€ñ„±…ÍÍ9…µ”ô‰‰Ñ¸Í•½¹‘…Éäˆ¡É•˜ôˆŒ½±½¥¸ˆø(€€€€€€€€€€€¼Ñ¼±½¥¸(€€€€€€€€€€ğ½„ø(€€€€€€€€ğ½‘¥Øø(€€€€€€ğ½µ…¥¸ø(€€€€€€¤(€ô((€½¹ÍĞ±¥¹¬€ôÍ¡½Á1¥¹¬¡Í¡½À¹¥¤(€½¹ÍĞ‘½İ¹±½…‘9…µ”€ô€‘íÍ¡½À¹¹…µ”¹É•Á±…” ½my„µèÀ´åt¬½¤°€œ´œ¤¹±½İ•É…Í”¥ôµÅÈ¹Á¹œ(€É•ÑÕÉ¸€ (€€€€ñµ…¥¸±…ÍÍ9…µ”ô‰Á…”ˆø(€€€€€€ñ‘¥Ø±…ÍÍ9…µ”ô‰İÉ…Àˆø(€€€€€€€€ñÀ±…ÍÍ9…µ”ô‰•å•‰É½ÜˆùM¡½À‘…Í¡‰½…Éğ½Àø(€€€€€€€€ñ ÄùíÍ¡½À¹¹…µ•ôğ½ Äø(€€€€€€€€ñÀ±…ÍÍ9…µ”ô‰µÕÑ•ˆø(€€€€€€€€€ímÍ¡½À¹…‘‘É•ÍÌ°Í¡½À¹¥Ñåt¹™¥±Ñ•È¡	½½±•…¸¤¹©½¥¸ œ°€œ¤ñğ€A•Éµ…¹•¹ĞÍ¡½À±¥¹¬…¹½É‘•ÉÌô(€€€€€€€€ğ½Àø(€€€€€€€ƒ½•ÉÉ½È€˜˜€ñÀ±…ÍÍ9…µ”ô‰…±•ÉĞ•ÉÉ½Èˆùí•È4É½Éôğ½Àùô(€€€€€€€í¹½Ñ¥”€˜˜€ñÀ±…ÍÍ9…µ”ô‰…±•ÉĞ½¬ˆùí¹½Ñ¥•ôğ½Àùô((€€€€€€€€ñÍ•Ñ¥½¸±…ÍÍ9…µ”ô‰…ÉÁ½ÍÑ•Èˆø(€€€€€€€€€€ñ Èù½Õ¹Ñ•ÈEH½‘”ğ½ Èø(€€€€€€€€€€ñÀ±…ÍÍ9…µ”ô‰µÕÑ•ˆùQ¡¥ÌEH¥ÌÁ•Éµ…¹•¹Ğ¸%Ğ­••ÁÌİ½É­¥¹œİ¡•¸½É‘•ÉÌ¡…¹”¸ğ½Àø(€€€€€€€€€íÅÈ€˜˜€ñ¥µœ±…ÍÍ9…µ”ô‰ÅÈˆÍÉŒõíÅÉô…±ĞõEH…‘”¸¸¸ˆ™½È€‘íÍ¡½À¹¹…µ•õô€¼¼€¤(€€€€€€€€€€ñÀù±…ÍÍ9…µ”ô‰Íµ…±°µÕÑ•±¥¹¬µÑ•áĞˆùí±¥¹­ôğ½Àø(€€€€€€€€€€ñ‘¥Ø±…ÍÍ9…µ”ô‰É½Üˆø(€€€€€€€€€€€€ñ„±…ÍÍ9…µ”ô‰‰Ñ¸Í•½¹‘…Éäˆ¡É•˜õíÅÉô‘½İ¹±½…õí‘½İ¹±½…‘9…µ•ôø(€€€€€€€€€€€€€½İ¹±½…EH(€€€€€€€€€€€€ğ½„ø(€€€€€€€€€€€€ñ‰ÕÑÑ½¸±…ÍÍ9…µ”ô‰‰Ñ¸Í•½¹‘…ÉäˆÑåÁ”ô‰‰ÕÑÑ½¸ˆ½¹±¥¬õíÁÉ¥¹ÑEÉôø(€€€€€€€€€€€€€AÉ¥¹ĞEH(€€€€€€€€€€€€ğ½‰ÕÑÑ½¸ø(€€€€€€€€€€ğ½‘¥Øø(€€€€€€€€ğ½Í•Ñ¥½¸ø((€€€€€€€€ğ„´´Q½‘…äÍÕµµ…Éä€´´ø(€€€€€€€€ñÍ•Ñ¥½¸±…ÍÍ9…µ”ô‰…ÉˆÍÑå±”õíìµ…É¥¹	½ÑÑ½´è€ÈÀõôø(€€€€€€€€€€ñ ÈùQ½‘…äğ½ Èø(€€€€€€€€€€ñ‘¥ØÍÑå±”õíì‘¥ÍÁ±…äè€™±•àœ°©ÕÍÑ¥™å½¹Ñ•¹Ğè€ÍÁ…”µ…É½Õ¹œ°Ñ•áÑ±¥¸è€•¹Ñ•Èœõôø(€€€€€€€€€€€€ñ‘¥Øø(€€€€€€€€€€€€€€ñÍÁ…¸±…ÍÍ9…µ”ô‰µÕÑ•ˆùI•ÅÕ•ÍÑÌğ½ÍÁ…¸ø(€€€€€€€€€€€€€€ñ‘¥ØÍÑå±”õíì™½¹Ñ]•¥¡Ğè€àÀÀ°™½¹ÑM¥é”è€œÄ¸ÑÉ•´œõôùíÑ½‘…åI•ÅÕ•ÍÑÍôğ½‘¥Øø(€€€€€€€€€€€€ğ½‘¥Øø(€€€€€€€€€€€€ñ‘¥Øø(€€€€€€€€€€€€€€ñÍÁ…¸±…ÍÍ9…µ”ô‰µÕÑ•ˆùA…•Ìğ½ÍÁ…¸ø(€€€€€€€€€€€€€€ñ‘¥ØÍÑå±”õíì™½¹Ñ]•¥¡Ğè€àÀÀ°™½¹ÑM¥é”è€œÄ¸ÑÉ•´œõôùíÑ½‘…åA…•Íôğ½‘¥Øø(€€€€€€€€€€€€ğ½‘¥Øø(€€€€€€€€€€€€ñ‘¥Øø(€€€€€€€€€€€€€€ñÍÁ…¸±…ÍÍ9…µ”ô‰µÕÑ•ˆù½±±•Ñ¥½¸ğ½ÍÁ…¸ø(€€€€€€€€€€€€€€ñ‘¥ØÍÑå±”õíì™½¹Ñ]•¥¡Ğè€àÀÀ°™½¹ÑM¥é”è€œÄ¸ÑÉ•´œ°½±½Èè€Ù…È ´µ‰É…¹¤œõôø‘íÑ½‘…å½±±•Ñ¥½¹ôğ½‘¥Øø(€€€€€€€€€€€€ğ½‘¥Øø(€€€€€€€€€€ğ½‘¥Øø(€€€€€€€€ğ½Í•Ñ¥½¸ø((€€€€€€€€ñÍ•Ñ¥½¸±…ÍÍ9…µ”ô‰…ÉˆÍÑå±”õíìµ…É¥¹	½ÑÑ½´è€ÈÀõôø(€€€€€€€€€€ñ ÈùM¡½ÀÉ…Ñ•Ìğ½ Èø(€€€€€€€€€€ñÀ±…ÍÍ9…µ”ô‰µÕÑ•ˆùAÉ¥”Á•ÈÁ…”¸¡…¹•Ì…ÁÁ±äÑ¼¹•ÜÉ•ÅÕ•ÍÑÌ¸ğ½Àø(€€€€€€€€€€ñ‘¥Ø±…ÍÍ9…µ”ô‰™¥•±ˆÍÑå±”õíìµ…É¥¹	½ÑÑ½´è€àõôø(€€€€€€€€€€€€ñ±…‰•°ù	±…¬…¹İ¡¥Ñ”ğ½±…‰•°ø(€€€€€€€€€€€€ñ¥¹ÁÕĞ(€€€€€€€€€€€€€ÑåÁ”ô‰¹Õµ‰•Èˆ(€€€€€€€€€€€€€Ù…±Õ”õíÉ…Ñ•	İô(€€€€€€€€€€€€€½¹¡…¹”õì¡”¤€ôøÍ•ÑI…Ñ•	Ü¡”¹Ñ…É•Ğ¹Ù…±Õ”¥ô(€€€€€€€€€€€€€µ¥¸ôˆÀˆ(€€€€€€€€€€€€€µ…àôˆÄÀÀÀˆ(€€€€€€€€€€€€€ÍÑ•ÀôˆÄˆ(€€€€€€€€€€€€ø(€€€€€€€€€€€€ñÍÁ…¸±…ÍÍ9…µ”ô‰µÕÑ•ˆøğ½ÍÁ…¸ø(€€€€€€€€€€ğ½‘¥Øø(€€€€€€€€€€ñ‘¥Ø±…ÍÍ9…µ”ô‰™¥•±ˆÍÑå±”õíìµ…É¥¹	½ÑÑ½´è€àõôø(€€€€€€€€€€€€ñ±…‰•°ù½±½ÕÈğ½±…‰•°ø(€€€€€€€€€€€€ñ¥¹ÁÕĞ(€€€€€€€€€€€€€ÑåÁ”ô‰¹Õµ‰•Èˆ(€€€€€€€€€€€€€Ù…±Õ”õíÉ…Ñ•½±½Éô(€€€€€€€€€€€€€½¹¡…¹”õì¡”¤€ôøÍ•ÑI…Ñ•½±½È¡”¹Ñ…É•Ğ¹Ù…±Õ”¥ô(€€€€€€€€€€€€€µ¥¸ôˆÀˆ(€€€€€€€€€€€€€µ…àôˆÄÀÀÀˆ(€€€€€€€€€€€€€ÍÑ•ÀôˆÄˆ(€€€€€€€€€€€€ø(€€€€€€€€€€€€ñÍÁ…¸±…ÍÍ9…µ”ô‰µÕÑ•ˆøğ½ÍÁ…¸ø(€€€€€€€€€€ğ½‘¥Øø(€€€€€€€€€€ñ‰ÕÑÑ½¸(€€€€€€€€€€€±…ÍÍ9…µ”õíÉ…Ñ•Í	ÕÍä€ü€‰±¸Í•½¹‘…Éäœ€è€‰±¸œô(€€€€€€€€€€€ÑåÁ”ô‰‰ÕÑÑ½¸ˆ(€€€€€€€€€€€‘¥Í…‰±•õíÉ…Ñ•Í	ÕÍåô(€€€€€€€€€€€½¹±¥¬õì ¤€ôøì(€€€€€€€€€€€€€Í•ÑI…Ñ•Í	ÕÍä¡ÑÉÕ”¤(€€€€€€€€€€€€€ÕÁ‘…Ñ•M¡½ÁI…Ñ•Ì¡9Õµ‰•È¡É…Ñ•	°¤°9Õµ‰•È¡É…Ñ•½±½È¤¤(€€€€€€€€€€€€€€€€¹Ñ¡•¸  ¤€ôøì(€€€€€€€€€€€€€€€€€Í•ÑI…Ñ•Í9½Ñ¥” I…Ñ•ÌÍ…Ù•ÍÕ•ÍÍ™Õ±±ä¸œ¤(€€€€€€€€€€€€€€€€€Í•ÑI…Ñ•	Ü¡ÍÑÉ¥¹œ¡9Õµ‰•È¡É…Ñ•	°¤¤¤(€€€€€€€€€€€€€€€€€Í•ÑI…Ñ•½±½È¡ÍÑÉ¥¹œ¡9Õµ‰•È¡É…Ñ•½±½È¤¤¤(€€€€€€€€€€€€€€€€€Í•Ñ9½Ñ¥”¡I…Ñ•ÌÕÁ‘…Ñ•Ñ¼€%í9Õµ‰•È¡É…Ñ•	Ü¤ô€	\¤€¼€%í9Õµ‰•È¡É…Ñ•½±½È¤ô€½±½ÕÉ€¤(€€€€€€€€€€€€€€€€€Í•ÑI…Ñ•Í9½Ñ¥” I…Ñ•ÌÍ…Ù•ÍÕ•ÍÍ™Õ±±ä¸œ¤(€€€€€€€€€€€€€€€€€Í•ÑI…Ñ•Í	ÕÍä¡™…±Í”¤(€€€€€€€€€€€€€€€ô¤(€€€€€€€€€€€€€€€€¹…Ñ  ¡•ÉÈèÕ¹­¹½İ¸¤€ôøì(€€€€€€€€€€€€€€€€€Í•ÑI…Ñ•Í9½Ñ¥”¡•ÉÉ½ÉQ•áĞ¡•ÉÈ¤¤(€€€€€€€€€€€€€€€€€Í•ÑI…Ñ•Í	ÕÍä¡™…±Í”¤(€€€€€€€€€€€€€€€ô¤(€€€€€€€€€€€õô(€€€€€€€€€€ø(€€€€€€€€€€€M…Ù”É…Ñ•Ì(€€€€€€€€€€ğ½‰ÕÑÑ½¸ø(€€€€€€€€€íÉ…Ñ•Í9½Ñ¥”€˜˜€ñÀù±…ÍÍ9…µ”ô‰…±•ÉĞ½¬ˆÍÑå±”õíìµ…É¥¹Q½Àè€àõôùíI…Ñ•Í9½Ñ¥•ôğ½Àùô(€€€€€€€€ğ½Í•Ñ¥½¸ø((€€€€€€€€ñÍ•Ñ¥½¸±…ÍÍ9…µ”ô‰…Éˆø(€€€€€€€€€€ñ ÈùI•ÅÕ•ÍÑÌğ½ Èø(€€€€€€€€€€ñÀ±…ÍÍ9…µ”ô‰µÕÑ•Íµ…±°ˆùI•™É•Í¡•Ì‰ä…Í•±˜•Ù•Éä€ÌÍ•½¹‘Ì¸ğ½Àø(€€€€€€€€€íÉ½ÕÁÌ¹±•¹Ñ €ôôô€À€ü€ (€€€€€€€€€€€€ñÀ±…ÍÍ9…µ”ô‰µÕÑ•ˆù9¼É•ÅÕ•ÍÑÌå•Ğ¸M¡…É”å½ÕÈEH½‘”İ¥Ñ ÕÍÑ½µ•ÉÌ¸ğ½Àø(€€€€€€€€€€¤€è€ (€€€€€€€€€€€€ñÕ°ù±…ÍÍ9…µ”ô‰½É‘•Èµ±¥ÍĞˆø(€€€€€€€€€€€€€íÉ½ÕÁÌ¹µ…À ¡œ¤€ôøì(€€€€€€€€€€€€€€€½¹ÍĞÍÑ…ÑÕÌ€ôÉ½ÕÁAÑ…ÑÕÌ¡œ¤(€€€€€€€€€€€€€€€½¹ÍĞ‰ÕÍä€ô‰ÕÍå%€ôôôœ¹É•ÅÕ•ÍÑ}¥(€€€€€€€€€€€€€€€½¹ÍĞ¡…Í]…¥Ñ¥¹œ€ôœ¹™¥±•Ì¹Í½µ” ¡˜¤€ôø˜¹ÍÑ…ÑÕÌ€ôôô€İ…¥Ñ¥¹œœ¤(€€€€€€€€€€€€€€€É•ÑÕÉ¸€ (€€€€€€€€€€€€€€€€€€ñ±¤±…ÍÍ9…µ”ô‰½É‘•Èµ¥Ñ•´ˆ­•äõíœ¹É•ÅÕ•ÍÑ}¥‘ôø(€€€€€€€€€€€€€€€€€€€€ñ‘¥Ø±…ÍÍ9…µ”ô‰½É‘•ÈµÑ½Àˆø(€€€€€€€€€€€€€€€€€€€€€€ñˆøÍíœ¹É•ÅÕ•ÍÑ}¹½ôğ½ˆø(€€€€€€€€€€€€€€€€€€€€€€ñÍÁ…¸±…ÍÍ9…µ”õí‰…‘”€‘íÍÑ…ÑÕÌ€ôôô€Á…ÉÑ¥…°œ€ü€ÁÉ¥¹Ñ¥¹œœ€èÍÑ…ÑÕÍõôø(€€€€€€€€€€€€€€€€€€€€€€€íÉ½ÕÁ1…‰•°¡ÍÑ…ÑÕÌ¤õô(€€€€€€€€€€€€€€€€€€€€ğ½ÍÁ…¸ø(€€€€€€€€€€€€€€€€€€€€ğ½‘¥Øø(€€€€€€€€€€€€€€€€€€€€ñ‘¥Ø±…ÍÍ9…µ”ô‰½É‘•ÈµÑ½Àˆø(€€€€€€€€€€€€€€€€€€€€€€ñÍÁ…¸±…ÍÍ9…µ”ô‰™¥±”µ¹…µ”ˆø(€€€€€€€€€€€€€€€€€€€€€€€€ñˆùìÄ¹ÕÍÑ½µ•É}¹…µ•ôğ½ˆø(€€€€€€€€€€€€€€€€€€€€€€ğ½ÍÁ…¸ø(€€€€€€€€€€€€€€€€€€€€ğ½‘¥Øø(€€€€€€€€€€€€€€€€€€€€ñ‘¥Ø±…ÍÍ9…µ”ô‰½É‘•Èµµ•Ñ„ˆø(€€€€€€€€€€€€€€€€€€€€€€œ¹áÑ½Ñ…±}Á…•Íôíœ¹Ñ½Ñ…±}Á…•Ì€ôôô€Ä€ü€Á…”œ€è€Á…•Íô€€íœ¹½Á¥•ÍôìÌ¹½Á¥•Ì€ôôô€Ä€ü€½Áäœ€è€½Á¥•Ìô€€íœ¹½±½É}µ½‘”€ôôô€½±½Èœ€ü€½±½ÕÈœ€è€	±…¬…¹İ¡¥Ñ”ô€€íœ¹Í¥‘•Ì€ôôô€‘ÕÁ±•àœ€ü€	½Ñ Í¥‘•Ìœ€è€=¹”Í¥‘”ô(€€€€€€€€€€€€€€€€€€€€ğ½‘¥Øø(€€€€€€€€€€€€€€€€€€€€ñ‘¥Ø±…ÍÍ9…µ”ô‰½É‘•Èµµ•Ñ„ˆø(€€€€€€€€€€€€€€€€€€€€€€ñˆÍÑå±”õíì½±½Èè€Ù…È ´µ‰É…¹¤œõôù	¥±°è€%íœ¹Ñ½Ñ…±}‰¥±±ôğ½ˆø(€€€€€€€€€€€€€€€€€€€€ğ½‘¥Øø(€€€€€€€€€€€€€€€€€€€€ñ‘¥Ø±…ÍÍ9…µ”ô‰½É‘•ÈµÑ½Àˆø(€€€€€€€€€€€€€€€€€€€€€€ñÍÁ…¸±…ÍÍ9…µ”ô‰™¥±”µ¹…µ”ˆø(€€€€€€€€€€€€€€€€€€€€€€€€ñˆùìÄ¹ÕÍÑ½µ•É}¹…µ•ôğ½ˆø(€€€€€€€€€€€€€€€€€€€€€€ğ½ÍÁ…¸ø(€€€€€€€€€€€€€€€€€€€€ğ½‘¥Øø(€€€€€€€€€€€€€€€€€€€€ñ‘¥Ø±…ÍÍ9…µ”ô‰½É‘•Èµµ•Ñ„ˆø(€€€€€€€€€€€€€€€€€€€€€€í˜¹Á…•Íôí˜¹Á…•Ì€ôôô€Ä€ü€Á…”œ€è€Á…•Íô(€€€€€€€€€€€€€€€€€€€€ğ½‘¥Øø(€€€€€€€€€€€€€€€€€€€€ñ‘¥Ø±…ÍÍ9…µ”ô‰½É‘•Èµ…Ñ¥½¹Ìˆø(€€€€€€€€€€€€€€€€€€€€€í…¹=Á•¸¡˜¤€€˜˜€ (€€€€€€€€€€€€€€€€€€€€€€€€ñ‰ÕÑÑ½¸(€€€€€€€€€€€€€€€€€€€€€€€€€±…ÍÍ9…µ”ô‰‰Ñ¸Í•½¹‘…ÉäÍµ…±°µ‰Ñ¸ˆ(€€€€€€€€€€€€€€€€€€€€€€€€€ÑåÁ”ô‰‰ÕÑÑ½¸ˆ(€€€€€€€€€€€€€€€€€€€€€€€€€½¹±¥¬õì ¤€ôø½¹=Á•¸¡˜¥ô(€€€€€€€€€€€€€€€€€€€€€€€€ø(€€€€€€€€€€€€€€€€€€€€€€€€€=Á•¸™¥±”(€€€€€€€€€€€€€€€€€€€€€€€€ğ½‰ÕÑÑ½¸ø(€€€€€€€€€€€€€€€€€€€€€€¥ô(€€€€€€€€€€€€€€€€€€€€ğ½‘¥Øø(€€€€€€€€€€€€€€€€€€ğ½±¤ø(€€€€€€€€€€€€€€€€¤(€€€€€€€€€€€€€€ô¥ô(€€€€€€€€€€€€€€ğ½Õ°ø(€€€€€€€€€€€¥ô(€€€€€€€€ğ½Í•Ñ¥½¸ø((€€€€€€€€ñ‘¥Ø±…ÍÍ9…µ”ô‰É½Üˆø(€€€€€€€€€€ñ„±…ÍÍ9…µ”ô‰‰Ñ¸Í•½¹‘…Éäˆ¡É•˜ôˆŒ¼ˆø(€€€€€€€€€€€!½µ”(€€€€€€€€€€ğ½„ø(€€€€€€€€€€ñ‰ÕÑÑ½¸±…ÍÍ9…µ”ô‰‰Ñ¸Í•½¹‘…ÉäˆÑåÁ”ô‰‰ÕÑÑ½¸ˆ½¹±¥¬õíÍ¥¹=ÕÑôø(€€€€€€€€€€€M¥¸½ÕĞ(€€€€€€€€€€ğ½‰ÕÑÑ½¸ø(€€€€€€€€ğ½‘¥Øø(€€€€€€ğ½‘¥Øø(€€€€ğ½µ…¥¸ø(€€¤)ô(
