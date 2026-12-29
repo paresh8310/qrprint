@@ -1,245 +1,648 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import QRCode from 'qrcode'
 import { shopLink, supabase } from '../supabase'
-import { approveRequest, claimRequestForBrowser, getShop, getRequests, setShopRates, type Order, type RequestGroup, type Shop, type ShopPublic } from '../api'
-import { Link } from '../router'
+import {
+  approveRequest,
+  claimRequestForBrowser,
+  deleteOrderFile,
+  denyRequest,
+  errorText,
+  finishOrder,
+  listOrders,
+  myShop,
+  openFile,
+  updateShopRates,
+  type Order,
+  type OrderStatus,
+  type RequestGroup,
+  type Shop,
+} from '../lib/api'
 
-function billForOrder(o: Order, rateBw: number, rateColor: number): number {
+const STATUS_LABEL: Record<OrderStatus, string> = {
+  waiting: 'Waiting',
+  printing: 'Approved - printing',
+  printed: 'Printed',
+  denied: 'Denied',
+  failed: 'Print failed',
+  expired: 'Expired',
+}
+
+type GroupStatus = OrderStatus | 'partial'
+
+function groupLabel(status: GroupStatus): string {
+  if (status === 'partial') return 'Partly done'
+  return STATUS_LABEL[status]
+}
+
+function orderTime(iso: string): string {
+  return new Date(iso).toLocaleString([], {
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+
+function money(value: number): string {
+  const rounded = Math.round(value * 100) / 100
+  return `₹${rounded.toFixed(2).replace(/\.00$/, '')}`
+}
+
+function canOpen(o: Order): boolean {
+  return !o.file_deleted_at && ['waiting', 'printing', 'failed'].includes(o.status)
+}
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (c) => {
+    const map: Record<string, string> = {
+      '&': '&amp;',
+      '<': '&lt;',
+      '>': '&gt;',
+      '"': '&quot;',
+      "'": '&#39;',
+    }
+    return map[c]
+  })
+}
+
+function orderBill(o: Order): number {
   if (o.bill_amount != null) return Number(o.bill_amount)
-  const rate = o.color ? rateColor : rateBw
-  return (o.pages || 0) * (o.copies || 1) * rate
+  if (o.rate_used != null) return o.pages * o.copies * Number(o.rate_used)
+  return 0
+}
+
+function groupOrders(orders: Order[]): RequestGroup[] {
+  const map = new Map<string, RequestGroup>()
+  for (const o of orders) {
+    const key = o.request_id || o.id
+    let g = map.get(key)
+    if (!g) {
+      g = {
+        request_id: key,
+        request_no: o.request_no || o.order_no,
+        customer_name: o.customer_name,
+        copies: o.copies,
+        color_mode: o.color_mode,
+        sides: o.sides,
+        created_at: o.created_at,
+        total_pages: 0,
+        total_bill: 0,
+        files: [],
+      }
+      map.set(key, g)
+    }
+    g.files.push(o)
+    g.total_pages += o.pages
+    g.total_bill += orderBill(o)
+  }
+  const groups = [...map.values()]
+  for (const g of groups) {
+    g.files.sort((a, b) => (a.file_index || 1) - (b.file_index || 1))
+  }
+  groups.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+  return groups
+}
+
+function groupStatus(g: RequestGroup): GroupStatus {
+  const s = g.files.map((f) => f.status)
+  if (s.every((x) => x === 'waiting')) return 'waiting'
+  if (s.some((x) => x === 'printing')) return 'printing'
+  if (s.every((x) => x === 'printed')) return 'printed'
+  if (s.every((x) => x === 'denied')) return 'denied'
+  if (s.every((x) => x === 'expired')) return 'expired'
+  if (s.some((x) => x === 'failed')) return 'failed'
+  return 'partial'
+}
+
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
 export default function Dashboard() {
   const [shop, setShop] = useState<Shop | null>(null)
-  const [qr, setQr] = useState<string>('')
+  const [orders, setOrders] = useState<Order[]>([])
+  const [qr, setQr] = useState('')
   const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string>('')
-  const [requests, setRequests] = useState<RequestGroup[]>([])
-  const [busy, setBusy] = useState<string | null>(null)
-  const [notice, setNotice] = useState<string>('')
-  const [ratesBw, setRatesBw] = useState('2')
-  const [ratesColor, setRatesColor] = useState('5')
-  const [ratesSaving, setRatesSaving] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [busyId, setBusyId] = useState('')
+  const [rateBw, setRateBw] = useState('2')
+  const [rateColor, setRateColor] = useState('5')
+  const [savingRates, setSavingRates] = useState(false)
   const [rateError, setRateError] = useState('')
-  const aliveRef = useRef(true)
+  const pendingPrintRef = useRef<{ requestId: string; files: Order[] } | null>(null)
 
-  const rateBw = Number(ratesBw) || 0
-  const rateColor = Number(ratesColor) || 0
+  const groups = useMemo(() => groupOrders(orders), [orders])
+
+  const today = useMemo(() => {
+    const now = new Date()
+    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+    let requests = 0
+    let pages = 0
+    let bill = 0
+    for (const g of groups) {
+      if (new Date(g.created_at).getTime() < start) continue
+      requests += 1
+      for (const f of g.files) {
+        if (f.status === 'printing' || f.status === 'printed') {
+          pages += f.pages
+          bill += orderBill(f)
+        }
+      }
+    }
+    return { requests, pages, bill }
+  }, [groups])
 
   useEffect(() => {
-    aliveRef.current = true
-    const alive = true
-    ;(async () => {
+    let alive = true
+    async function start() {
+      const { data } = await supabase.auth.getSession()
+      if (!data.session) {
+        window.location.hash = '#/login'
+        return
+      }
       try {
-        const s = await getShop()
+        const s = await myShop()
         if (!alive) return
+        if (!s || !s.active) {
+          await supabase.auth.signOut()
+          window.location.hash = '#/login'
+          return
+        }
         const dataUrl = await QRCode.toDataURL(shopLink(s.id), { width: 720, margin: 2 })
         if (!alive) return
         setShop(s)
         setQr(dataUrl)
-        setRatesBw(String(s.rate_bw ?? 2))
-        setRatesColor(String(s.rate_color ?? 5))
-      } catch (e: any) {
-        if (!alive) return
-        setError(e?.message || 'Could not load shop')
+        setRateBw(String(s.rate_bw ?? 2))
+        setRateColor(String(s.rate_color ?? 5))
+        setOrders(await listOrders(s.id))
+      } catch (err) {
+        if (alive) setError(errorText(err))
       } finally {
         if (alive) setLoading(false)
       }
-    })()
-    return () => { aliveRef.current = false }
+    }
+    start()
+    return () => {
+      alive = false
+    }
   }, [])
 
   useEffect(() => {
     if (!shop) return
     let alive = true
-    const tick = async () => {
+    const timer = window.setInterval(async () => {
       try {
-        const list = await getRequests()
-        if (alive) setRequests(list)
+        const list = await listOrders(shop.id)
+        if (alive) setOrders(list)
       } catch {
         // Keep the last list if the network blips.
       }
-    }
-    tick()
-    const id = setInterval(tick, 3000)
+    }, 3000)
     return () => {
       alive = false
-      clearInterval(id)
+      window.clearInterval(timer)
     }
   }, [shop])
 
-  const todayGroups = useMemo(() => {
-    const now = new Date()
-    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-    return requests.filter(g => new Date(g.created_at) >= start)
-  }, [requests])
+  // The print window sends a message after the print dialog closes.
+  useEffect(() => {
+    async function onMessage(e: MessageEvent) {
+      const data = e.data as { type?: string; requestId?: string } | null
+      if (!data || data.type !== 'qrprint-printed' || !data.requestId) return
+      const pending = pendingPrintRef.current
+      if (!pending || pending.requestId !== data.requestId) return
+      pendingPrintRef.current = null
+      for (const f of pending.files) {
+        try {
+          await finishOrder(f.id, 'printed')
+          await deleteOrderFile(f.id, f.file_path)
+        } catch {
+          // The file stays for cleanup if this fails.
+        }
+      }
+      if (shop) {
+        try {
+          setOrders(await listOrders(shop.id))
+        } catch {
+          // ignore
+        }
+      }
+      setNotice('Request printed and files removed.')
+    }
+    window.addEventListener('message', onMessage)
+    return () => window.removeEventListener('message', onMessage)
+  }, [shop])
 
-  const approvedToday = useMemo(() => todayGroups.filter(g => g.status === 'printed' || g.status === 'approved'), [todayGroups])
-  const todayRequests = todayGroups.length
-  const todayPages = approvedToday.reduce((s, g) => s + g.total_pages, 0)
-  const todayCollection = approvedToday.reduce((s, g) => s + g.total_bill, 0)
+  async function refresh() {
+    if (shop) setOrders(await listOrders(shop.id))
+  }
 
-  const printRequest = (g: RequestGroup) => {
-    const w = window.open('', '_blank')
+  async function onSaveRates() {
+    setRateError('')
+    setNotice('')
+    const bw = Number(rateBw)
+    const color = Number(rateColor)
+    if (!Number.isFinite(bw) || bw < 0 || bw > 1000 || !Number.isFinite(color) || color < 0 || color > 1000) {
+      setRateError('Enter a rate from 0 to 1000.')
+      return
+    }
+    setSavingRates(true)
+    try {
+      await updateShopRates(bw, color)
+      if (shop) setShop({ ...shop, rate_bw: bw, rate_color: color })
+      setNotice('Rates saved. New requests use these rates.')
+    } catch (err) {
+      setRateError(errorText(err))
+    } finally {
+      setSavingRates(false)
+    }
+  }
+
+  async function onApprove(g: RequestGroup) {
+    setError('')
+    setNotice('')
+    setBusyId(g.request_id)
+
+    // Open the print window now (inside the click) so the browser does not block it.
+    const printWin = window.open('', '_blank')
+    try {
+      const immediate = await approveRequest(g.request_id)
+      if (!immediate) {
+        if (printWin) printWin.close()
+        setNotice(`Request #${g.request_no} approved. Printing on the shop computer.`)
+        await refresh()
+        return
+      }
+
+      // Give the desktop app a moment to claim the request on the shop PC.
+      await wait(2500)
+      const claimed = await claimRequestForBrowser(g.request_id)
+      if (!claimed) {
+        if (printWin) printWin.close()
+        setNotice(`Request #${g.request_no} approved. Printing on the shop computer.`)
+        await refresh()
+        return
+      }
+
+      await refresh()
+
+      if (!printWin) {
+        setNotice(`Request #${g.request_no} approved, but the print window was blocked. Allow pop-ups and press Print again.`)
+        return
+      }
+
+      pendingPrintRef.current = { requestId: g.request_id, files: g.files }
+      await writePrintView(printWin, g)
+      setNotice(`Request #${g.request_no} approved. Confirm the print in the print dialog.`)
+    } catch (err) {
+      if (printWin && !printWin.closed) printWin.close()
+      setError(errorText(err))
+    } finally {
+      setBusyId('')
+    }
+  }
+
+  async function writePrintView(win: Window, g: RequestGroup) {
+    const files = [...g.files].sort((a, b) => (a.file_index || 1) - (b.file_index || 1))
+    const views: string[] = []
+    for (const f of files) {
+      let url = ''
+      try {
+        url = await openFile(f.file_path)
+      } catch {
+        url = ''
+      }
+      const label = `${g.request_no}.${f.file_index || 1} ${f.file_name}`
+      if (!url) {
+        views.push(`<section class="file"><h2>${escapeHtml(label)}</h2><p>File not available. It may have been deleted.</p></section>`)
+        continue
+      }
+      if (f.mime_type === 'application/pdf') {
+        views.push(
+          `<section class="file"><h2>${escapeHtml(label)}</h2><p class="meta">${f.pages} ${f.pages === 1 ? 'page' : 'pages'}</p><iframe src="${escapeHtml(url)}"></iframe></section>`,
+        )
+      } else {
+        views.push(
+          `<section class="file"><h2>${escapeHtml(label)}</h2><p class="meta">${f.pages} ${f.pages === 1 ? 'page' : 'pages'}</p><img src="${escapeHtml(url)}" alt="${escapeHtml(f.file_name)}"></section>`,
+        )
+      }
+    }
+
+    const copies = g.copies
+    const colour = g.color_mode === 'color' ? 'Colour' : 'Black and white'
+    const sides = g.sides === 'duplex' ? 'Both sides' : 'One side'
+    const html =
+      '<!doctype html><html><head><meta charset="utf-8"><title>Print request #' +
+      g.request_no +
+      '</title><style>' +
+      '@page{margin:10mm}html,body{margin:0;padding:0;font-family:system-ui,sans-serif;color:#14211f}' +
+      'h1{font-size:20px;margin:0 0 4px}.meta{color:#5b6b68;margin:2px 0}' +
+      '.bar{padding:12px 16px;border-bottom:1px solid #d9e2e0;display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}' +
+      '.vals{font-size:16px;font-weight:600}.vals span{margin-right:14px}' +
+      '.btn{padding:10px 18px;background:#0f766e;color:#fff;border:0;border-radius:8px;font-size:16px;cursor:pointer}' +
+      '.file{padding:12px 16px;page-break-before:always;break-before:page}' +
+      '.file:first-of-type{page-break-before:auto;break-before:auto}' +
+      '.file h2{font-size:15px;margin:0 0 2px}' +
+      '.file img{max-width:100%;height:auto;display:block;margin:8px 0}' +
+      '.file iframe{width:100%;height:900px;border:1px solid #d9e2e0}' +
+      '@media print{.bar{position:static}.btn{display:none}}' +
+      '</style></head><body>' +
+      '<div class="bar"><div><h1>Request #' +
+      g.request_no +
+      ' - ' +
+      escapeHtml(g.customer_name) +
+      '</h1><div class="vals"><span>Copies: ' +
+      copies +
+      '</span><span>Colour: ' +
+      colour +
+      '</span><span>Sides: ' +
+      sides +
+      '</span><span>Total pages: ' +
+      g.total_pages +
+      '</span><span>Bill: ' +
+      money(g.total_bill) +
+      '</span></div></div><button class="btn" id="print-btn" type="button">Print</button></div>' +
+      views.join('') +
+      '<script>' +
+      'var printed=false;' +
+      'function doPrint(){window.print()}' +
+      'window.onload=function(){var b=document.getElementById("print-btn");if(b)b.onclick=doPrint;setTimeout(doPrint,1500)};' +
+      'window.onafterprint=function(){if(printed)return;printed=true;if(window.opener)window.opener.postMessage({type:"qrprint-printed",requestId:' +
+      JSON.stringify(g.request_id) +
+      '}, "*")};' +
+      '</script></body></html>'
+
+    win.document.open()
+    win.document.write(html)
+    win.document.close()
+  }
+
+  async function onDeny(g: RequestGroup) {
+    setError('')
+    setNotice('')
+    setBusyId(g.request_id)
+    try {
+      const ok = await denyRequest(g.request_id)
+      if (!ok) throw new Error('This request changed. Refresh and try again.')
+      for (const f of g.files) {
+        await deleteOrderFile(f.id, f.file_path)
+      }
+      setNotice(`Request #${g.request_no} denied and the files were removed.`)
+      await refresh()
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setBusyId('')
+    }
+  }
+
+  async function onOpen(o: Order) {
+    setError('')
+    try {
+      window.open(await openFile(o.file_path), '_blank', 'noopener')
+    } catch (err) {
+      setError(errorText(err))
+    }
+  }
+
+  function printQr() {
+    if (!shop || !qr) return
+    const w = window.open('', '_blank', 'width=720,height=960')
     if (!w) return
-    const files = g.orders.map(o => ({
-      name: o.file_name,
-      pages: o.pages,
-      copies: o.copies,
-      color: o.color,
-      sides: o.sides,
-      bill: billForOrder(o, rateBw, rateColor)
-    }))
-    const html = '<!DOCTYPE html><html><head><meta charset="utf-8" /><title>Print</title></head><body><h1>Print job</h1><div class="total">Total: ' + g.total_bill + '</div><script>window.onload = () => { setTimeout(() => window.print(), 400) }</script></body></html>'
-    w.document.write(html)
+    const name = escapeHtml(shop.name)
+    w.document.write(
+      '<!doctype html><html><head><meta charset="utf-8"><title>' +
+        name +
+        ' - QR</title><style>' +
+        'body{font-family:system-ui,sans-serif;text-align:center;padding:40px;color:#14211f}' +
+        'h1{font-size:40px;margin:0 0 8px}p{font-size:22px;color:#5b6b68;margin:0}' +
+        'img{width:420px;max-width:100%;margin:28px auto;display:block}' +
+        'small{font-size:13px;color:#5b6b68;word-break:break-all}' +
+        '</style></head><body><h1>' +
+        name +
+        '</h1><p>Scan to upload and print</p><img src="' +
+        qr +
+        '" alt="QR code"><small>' +
+        escapeHtml(shopLink(shop.id)) +
+        '</small><script>window.onload=function(){window.print()}</script></body></html>',
+    )
     w.document.close()
   }
 
-  const approve = async (g: RequestGroup) => {
-    setBusy(g.id)
-    try {
-      await approveRequest(g.id)
-      const list = await getRequests()
-      setRequests(list)
-      setNotice('Approved. Print view opened.')
-      printRequest(g)
-    } catch (e: any) {
-      setError(e?.message || 'Could not approve')
-    } finally {
-      setBusy(null)
-    }
+  async function signOut() {
+    await supabase.auth.signOut()
+    window.location.hash = '#/login'
   }
 
-  const deny = async (g: RequestGroup) => {
-    setBusy(g.id)
-    try {
-      await claimRequestForBrowser(g.id)
-      const list = await getRequests()
-      setRequests(list)
-      setNotice('Request denied and files removed.')
-    } catch (e: any) {
-      setError(e?.message || 'Could not deny')
-    } finally {
-      setBusy(null)
-    }
+  if (loading) {
+    return (
+      <main className="page">
+        <div className="wrap">
+          <p className="muted">Loading...</p>
+        </div>
+      </main>
+    )
   }
 
-  const saveRates = async () => {
-    setRatesSaving(true)
-    setRateError('')
-    try {
-      await setShopRates(Number(ratesBw), Number(ratesColor))
-      setNotice('Rates saved successfully.')
-    } catch (e: any) {
-      setRateError(e?.message || 'Could not save rates')
-    } finally {
-      setRatesSaving(false)
-    }
+  if (!shop) {
+    return (
+      <main className="page">
+        <div className="wrap">
+          {error && <p className="alert error">{error}</p>}
+          <a className="btn secondary" href="#/login">
+            Go to login
+          </a>
+        </div>
+      </main>
+    )
   }
 
-  if (loading) return <div className="card"><p className="muted">Loading shop…</p></div>
-  if (error && !shop) return <div className="card"><p className="error">{error}</p></div>
-  if (!shop) return <div className="card"><p className="muted">No shop found.</p></div>
+  const link = shopLink(shop.id)
+  const downloadName = `${shop.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-qr.png`
 
   return (
-    <div className="grid">
-      <section className="card hero-card">
-        <div className="hero-row">
-          <div>
-            <h1>{shop.name}</h1>
-            <p className="muted">Dashboard · manage requests and QR</p>
-          </div>
-          <div className="pill">Shop ID: {shop.id.slice(0, 8)}</div>
-        </div>
-      </section>
+    <main className="page">
+      <div className="wrap">
+        <p className="eyebrow">Shop dashboard</p>
+        <h1>{shop.name}</h1>
+        <p className="muted">
+          {[shop.address, shop.city].filter(Boolean).join(', ') || 'Permanent shop link and orders'}
+        </p>
 
-      <section className="card">
-        <h2>Today</h2>
-        <div className="today-strip">
-          <div className="today-item"><span className="today-label">Requests</span><span className="today-value">{todayRequests}</span></div>
-          <div className="today-item"><span className="today-label">Pages</span><span className="today-value">{todayPages}</span></div>
-          <div className="today-item"><span className="today-label">Collection</span><span className="today-value">₹{todayCollection.toFixed(2)}</span></div>
-        </div>
-      </section>
+        {error && <p className="alert error">{error}</p>}
+        {notice && <p className="alert ok">{notice}</p>}
 
-      <section className="card">
-        <h2>Shop rates</h2>
-        <p className="muted small">Per page pricing used for new orders.</p>
-        <div className="rates-row">
-          <label className="rate-field">
-            <span>B/W (₹/page)</span>
-            <input type="number" min="0" step="0.5" value={ratesBw} onChange={e => setRatesBw(e.target.value)} />
-          </label>
-          <label className="rate-field">
-            <span>Colour (₹/page)</span>
-            <input type="number" min="0" step="0.5" value={ratesColor} onChange={e => setRatesColor(e.target.value)} />
-          </label>
-          <button className="btn btn-primary" onClick={saveRates} disabled={ratesSaving}>{ratesSaving ? 'Saving…' : 'Save rates'}</button>
-        </div>
-        {rateError && <p className="error small">{rateError}</p>}
-      </section>
-
-      <section className="card">
-        <h2>QR code</h2>
-        <p className="muted small">Customers scan this to open your shop page.</p>
-        {qr && <img src={qr} alt="Shop QR code" className="qr-img" />}
-        <div className="qr-actions">
-          <a className="btn btn-secondary" href={qr} download={`qr-${shop.id}.png`}>Download QR</a>
-          <button className="btn btn-secondary" onClick={() => window.print()}>Print QR</button>
-        </div>
-        <p className="muted small">Shop link: <code>{shopLink(shop.id)}</code></p>
-      </section>
-
-      <section className="card">
-        <h2>Pending requests</h2>
-        {requests.filter(g => g.status === 'pending').length === 0 && <p className="muted">No pending requests.</p>}
-        {requests.filter(g => g.status === 'pending').map(g => (
-          <div key={g.id} className="request-card">
-            <div className="request-head">
-              <span className="request-id">#{g.id.slice(0, 8)}</span>
-              <span className="status-badge status-pending">Pending</span>
+        <section className="card">
+          <h2>Today</h2>
+          <div className="today-strip">
+            <div className="today-item">
+              <span className="today-label">Requests</span>
+              <b className="today-value">{today.requests}</b>
             </div>
-            <div className="request-meta">
-              <span>{g.total_pages} pages</span>
-              <span>{g.copies} copies</span>
-              <span>{g.color ? 'Colour' : 'B/W'}</span>
-              <span>{g.sides === 'duplex' ? 'Both sides' : 'One side'}</span>
+            <div className="today-item">
+              <span className="today-label">Pages</span>
+              <b className="today-value">{today.pages}</b>
             </div>
-            <div className="order-meta">
-              <b style={{ color: 'var(--brand)' }}>Bill: ₹{g.total_bill}</b>
-            </div>
-            <div className="order-meta">{new Date(g.created_at).toLocaleString()}</div>
-            <div className="request-actions">
-              <button className="btn btn-primary" onClick={() => approve(g)} disabled={busy === g.id}>{busy === g.id ? 'Working…' : 'Approve & Print'}</button>
-              <button className="btn btn-danger" onClick={() => deny(g)} disabled={busy === g.id}>Deny</button>
+            <div className="today-item">
+              <span className="today-label">Collection</span>
+              <b className="today-value">{money(today.bill)}</b>
             </div>
           </div>
-        ))}
-      </section>
+          <p className="muted small">Pages and money count when you approve a request.</p>
+        </section>
 
-      <section className="card">
-        <h2>Recent requests</h2>
-        {requests.filter(g => g.status !== 'pending').length === 0 && <p className="muted">No recent requests.</p>}
-        {requests.filter(g => g.status !== 'pending').map(g => (
-          <div key={g.id} className="request-card">
-            <div className="request-head">
-              <span className="request-id">#{g.id.slice(0, 8)}</span>
-              <span className={`status-badge status-${g.status}`}>{g.status}</span>
-            </div>
-            <div className="request-meta">
-              <span>{g.total_pages} pages</span>
-              <span>{g.copies} copies</span>
-              <span>{g.color ? 'Colour' : 'B/W'}</span>
-              <span>{g.sides === 'duplex' ? 'Both sides' : 'One side'}</span>
-            </div>
-            <div className="order-meta">
-              <b style={{ color: 'var(--brand)' }}>Bill: ₹{g.total_bill}</b>
-            </div>
-            <div className="order-meta">{new Date(g.created_at).toLocaleString()}</div>
+        <section className="card">
+          <h2>Print rates</h2>
+          <p className="muted">Price per page. Customers see the bill before they send files.</p>
+          <div className="rates-row">
+            <label className="rate-field">
+              <span>Black and white</span>
+              <input
+                type="number"
+                min="0"
+                max="1000"
+                step="0.5"
+                value={rateBw}
+                onChange={(e) => setRateBw(e.currentTarget.value)}
+                inputMode="decimal"
+              />
+            </label>
+            <label className="rate-field">
+              <span>Colour</span>
+              <input
+                type="number"
+                min="0"
+                max="1000"
+                step="0.5"
+                value={rateColor}
+                onChange={(e) => setRateColor(e.currentTarget.value)}
+                inputMode="decimal"
+              />
+            </label>
+            <button className="btn small-btn" type="button" onClick={onSaveRates} disabled={savingRates}>
+              {savingRates ? 'Saving...' : 'Save rates'}
+            </button>
           </div>
-        ))}
-      </section>
-    </div>
+          {rateError && <p className="alert error">{rateError}</p>}
+        </section>
+
+        <section className="card poster">
+          <h2>Counter QR code</h2>
+          <p className="muted">This QR is permanent. It keeps working when orders change.</p>
+          {qr && <img className="qr" src={qr} alt={`QR code for ${shop.name}`} />}
+          <p className="small muted link-text">{link}</p>
+          <div className="row">
+            <a className="btn secondary" href={qr} download={downloadName}>
+              Download QR
+            </a>
+            <button className="btn secondary" type="button" onClick={printQr}>
+              Print QR
+            </button>
+          </div>
+        </section>
+
+        <section className="card">
+          <h2>Requests</h2>
+          <p className="muted small">Refreshes by itself every 3 seconds.</p>
+          {groups.length === 0 ? (
+            <p className="muted">No requests yet. Share your QR code with customers.</p>
+          ) : (
+            <ul className="order-list">
+              {groups.map((g) => {
+                const status = groupStatus(g)
+                const busy = busyId === g.request_id
+                const hasWaiting = g.files.some((f) => f.status === 'waiting')
+                return (
+                  <li className="order-item" key={g.request_id}>
+                    <div className="order-top">
+                      <b>#{g.request_no}</b>
+                      <span className={`badge ${status === 'partial' ? 'printing' : status}`}>
+                        {groupLabel(status)}
+                      </span>
+                    </div>
+                    <div className="order-meta">
+                      <b>{g.customer_name}</b>
+                    </div>
+                    <div className="order-meta">
+                      {g.total_pages} {g.total_pages === 1 ? 'page' : 'pages'} · {g.copies}{' '}
+                      {g.copies === 1 ? 'copy' : 'copies'} ·{' '}
+                      {g.color_mode === 'color' ? 'Colour' : 'Black and white'} ·{' '}
+                      {g.sides === 'duplex' ? 'Both sides' : 'One side'}
+                    </div>
+                    <div className="order-meta">
+                      <b className="bill-text">Bill: {money(g.total_bill)}</b>
+                    </div>
+                    <div className="order-meta">{orderTime(g.created_at)}</div>
+                    {g.files.some((f) => f.error) && (
+                      <div className="order-meta error-text">
+                        Print error: {g.files.find((f) => f.error)?.error}
+                      </div>
+                    )}
+                    <ul className="order-list" style={{ marginTop: 8 }}>
+                      {g.files.map((f) => (
+                        <li className="order-item" key={f.id} style={{ padding: 8 }}>
+                          <div className="order-top">
+                            <span className="file-name">
+                              {g.request_no}.{f.file_index || 1} {f.file_name}
+                            </span>
+                            <span className={`badge ${f.status}`}>{STATUS_LABEL[f.status]}</span>
+                          </div>
+                          <div className="order-meta">
+                            {f.pages} {f.pages === 1 ? 'page' : 'pages'}
+                          </div>
+                          <div className="order-actions">
+                            {canOpen(f) && (
+                              <button
+                                className="btn secondary small-btn"
+                                type="button"
+                                onClick={() => onOpen(f)}
+                              >
+                                Open file
+                              </button>
+                            )}
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                    <div className="order-actions">
+                      {hasWaiting && (
+                        <>
+                          <button
+                            className="btn small-btn"
+                            type="button"
+                            disabled={busy}
+                            onClick={() => onApprove(g)}
+                          >
+                            Approve
+                          </button>
+                          <button
+                            className="btn danger small-btn"
+                            type="button"
+                            disabled={busy}
+                            onClick={() => onDeny(g)}
+                          >
+                            Deny
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </section>
+
+        <div className="row">
+          <a className="btn secondary" href="#/">
+            Home
+          </a>
+          <button className="btn secondary" type="button" onClick={signOut}>
+            Sign out
+          </button>
+        </div>
+      </div>
+    </main>
   )
 }
