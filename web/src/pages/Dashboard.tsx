@@ -11,6 +11,7 @@ import {
   listOrders,
   myShop,
   openFile,
+  updateShopRates,
   type Order,
   type OrderStatus,
   type RequestGroup,
@@ -59,7 +60,13 @@ function escapeHtml(value: string): string {
   })
 }
 
-function groupOrders(orders: Order[]): RequestGroup[] {
+function billForOrder(o: Order, rateBw: number, rateColor: number): number {
+  if (o.bill_amount != null) return Number(o.bill_amount)
+  const rate = o.color_mode === 'color' ? rateColor : rateBw
+  return o.pages * o.copies * rate
+}
+
+function groupOrders(orders: Order[], rateBw: number, rateColor: number): RequestGroup[] {
   const map = new Map<string, RequestGroup>()
   for (const o of orders) {
     const key = o.request_id || o.id
@@ -74,12 +81,14 @@ function groupOrders(orders: Order[]): RequestGroup[] {
         sides: o.sides,
         created_at: o.created_at,
         total_pages: 0,
+        total_bill: 0,
         files: [],
       }
       map.set(key, g)
     }
     g.files.push(o)
     g.total_pages += o.pages
+    g.total_bill += billForOrder(o, rateBw, rateColor)
   }
   const groups = [...map.values()]
   for (const g of groups) {
@@ -114,7 +123,25 @@ export default function Dashboard() {
   const [busyId, setBusyId] = useState('')
   const pendingPrintRef = useRef<{ requestId: string; files: Order[] } | null>(null)
 
-  const groups = useMemo(() => groupOrders(orders), [orders])
+  const [rateBw, setRateBw] = useState('2')
+  const [rateColor, setRateColor] = useState('5')
+  const [ratesBusy, setRatesBusy] = useState(false)
+  const [ratesNotice, setRatesNotice] = useState('')
+
+  const rateBwNum = shop ? Number(shop.rate_bw) : 2
+  const rateColorNum = shop ? Number(shop.rate_color) : 5
+
+  const groups = useMemo(() => groupOrders(orders, rateBwNum, rateColorNum), [orders, rateBwNum, rateColorNum])
+
+  const todayStr = new Date().toDateString()
+  const todayGroups = groups.filter((g) => new Date(g.created_at).toDateString() === todayStr)
+  const todayRequests = todayGroups.length
+  const approvedToday = todayGroups.filter((g) => {
+    const s = groupStatus(g)
+    return s === 'printing' || s === 'printed' || s === 'partial'
+  })
+  const todayPages = approvedToday.reduce((s, g) => s + g.total_pages, 0)
+  const todayCollection = approvedToday.reduce((s, g) => s + g.total_bill, 0)
 
   useEffect(() => {
     let alive = true
@@ -148,6 +175,12 @@ export default function Dashboard() {
       alive = false
     }
   }, [])
+
+  useEffect(() => {
+    if (!shop) return
+    setRateBw(String(shop.rate_bw))
+    setRateColor(String(shop.rate_color))
+  }, [shop])
 
   useEffect(() => {
     if (!shop) return
@@ -424,6 +457,78 @@ export default function Dashboard() {
               Print QR
             </button>
           </div>
+        </section>
+
+        {/* Today summary */}
+        <section className="card" style={{ marginBottom: 20 }}>
+          <h2>Today</h2>
+          <div style={{ display: 'flex', justifyContent: 'space-around', textAlign: 'center' }}>
+            <div>
+              <span className="muted">Requests</span>
+              <div style={{ fontWeight: 800, fontSize: '1.4rem' }}>{todayRequests}</div>
+            </div>
+            <div>
+              <span className="muted">Pages</span>
+              <div style={{ fontWeight: 800, fontSize: '1.4rem' }}>{todayPages}</div>
+            </div>
+            <div>
+              <span className="muted">Collection</span>
+              <div style={{ fontWeight: 800, fontSize: '1.4rem', color: 'var(--brand)' }}>₹{todayCollection}</div>
+            </div>
+          </div>
+        </section>
+
+        <section className="card" style={{ marginBottom: 20 }}>
+          <h2>Shop rates</h2>
+          <p className="muted">Price per page. Changes apply to new requests.</p>
+          <div className="field" style={{ marginBottom: 8 }}>
+            <label>Black and white</label>
+            <input
+              type="number"
+              value={rateBw}
+              onChange={(e) => setRateBw(e.target.value)}
+              min="0"
+              max="1000"
+              step="1"
+            />
+            <span className="muted">₹</span>
+          </div>
+          <div className="field" style={{ marginBottom: 8 }}>
+            <label>Colour</label>
+            <input
+              type="number"
+              value={rateColor}
+              onChange={(e) => setRateColor(e.target.value)}
+              min="0"
+              max="1000"
+              step="1"
+            />
+            <span className="muted">₹</span>
+          </div>
+          <button
+            className={ratesBusy ? 'btn secondary' : 'btn'}
+            type="button"
+            disabled={ratesBusy}
+            onClick={() => {
+              setRatesBusy(true)
+              updateShopRates(Number(rateBw), Number(rateColor))
+                .then(() => {
+                  setRatesNotice('Rates saved successfully.')
+                  setRateBw(String(Number(rateBw)))
+                  setRateColor(String(Number(rateColor)))
+                  setNotice(`Rates updated to ₹${Number(rateBw)} (BW) / ₹${Number(rateColor)} (Colour)`)
+                  setRatesNotice('Rates saved successfully.')
+                  setRatesBusy(false)
+                })
+                .catch((err: unknown) => {
+                  setRatesNotice(errorText(err))
+                  setRatesBusy(false)
+                })
+            }}
+          >
+            Save rates
+          </button>
+          {ratesNotice && <p className="alert ok" style={{ marginTop: 8 }}>{ratesNotice}</p>}
         </section>
 
         <section className="card">
