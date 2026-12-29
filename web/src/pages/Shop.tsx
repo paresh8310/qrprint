@@ -30,6 +30,7 @@ type SavedOrder = {
   files: Array<{ name: string; pages: number }>
   requestId: string
   requestNo: number
+  billAmount: number
 }
 
 function savedKey(shopId: string): string {
@@ -78,6 +79,7 @@ export default function Shop({ shopId }: { shopId: string }) {
   const [requestNo, setRequestNo] = useState(0)
   const [statuses, setStatuses] = useState<OrderStatus[]>([])
   const [savedFiles, setSavedFiles] = useState<Array<{ name: string; pages: number }>>([])
+  const [billAmount, setBillAmount] = useState(0)
 
   useEffect(() => {
     let alive = true
@@ -99,6 +101,7 @@ export default function Shop({ shopId }: { shopId: string }) {
           setRequestId(saved.requestId || '')
           setRequestNo(saved.requestNo || 0)
           setSavedFiles(saved.files || [])
+          setBillAmount(saved.billAmount || 0)
           setStage('sent')
         }
       })
@@ -219,8 +222,10 @@ export default function Shop({ shopId }: { shopId: string }) {
 
       const rid = created[0]?.request_id || ''
       const rno = created[0]?.request_no || 0
+      const totalBill = created.reduce((sum, o) => sum + (o.bill_amount || 0), 0)
       setRequestId(rid)
       setRequestNo(rno)
+      setBillAmount(totalBill)
       setStatuses(created.map((o) => o.status))
       setStage('sent')
 
@@ -234,6 +239,7 @@ export default function Shop({ shopId }: { shopId: string }) {
         files: fileInfo,
         requestId: rid,
         requestNo: rno,
+        billAmount: totalBill,
       }))
 
       // Tiny success pulse (CSS handles via badge animation)
@@ -256,6 +262,7 @@ export default function Shop({ shopId }: { shopId: string }) {
     setCopies(1)
     setColorMode('bw')
     setSides('single')
+    setBillAmount(0)
     setError('')
     setFileError('')
     setStage('form')
@@ -326,6 +333,12 @@ export default function Shop({ shopId }: { shopId: string }) {
         <span>Sides</span>
         <b>{sides === 'duplex' ? 'Both sides' : 'One side'}</b>
       </div>
+      {billAmount > 0 && (
+        <div>
+          <span>Bill amount</span>
+          <b style={{ fontSize: '1.2rem', color: 'var(--brand)' }}>₹{billAmount}</b>
+        </div>
+      )}
     </div>
   )
 
@@ -368,6 +381,9 @@ export default function Shop({ shopId }: { shopId: string }) {
             )}
             {summary}
             <p className="small muted" style={{ marginTop: 10 }}>
+              Bill amount: ₹{billAmount}. Final bill is confirmed at the counter.
+            </p>
+            <p className="small muted" style={{ marginTop: 4 }}>
               Keep this page open. The status updates by itself.
             </p>
             <button
@@ -428,7 +444,7 @@ export default function Shop({ shopId }: { shopId: string }) {
                 id="file"
                 type="file"
                 multiple
-                accept=".pdf,.png,.jpg,.jpeg,application/pdf,image.png,image/jpeg"
+                accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
                 onChange={onFileChange}
               />
             </label>
@@ -540,6 +556,24 @@ export default function Shop({ shopId }: { shopId: string }) {
               <p className="order-meta"><b>Total pages: {totalPages}</b></p>
             </div>
           )}
+
+          {files.length > 0 && (
+            <div className="summary-box" style={{ marginBottom: 10 }}>
+              <div>
+                <span>Estimated total</span>
+                <b style={{ fontSize: '1.3rem', color: 'var(--brand)' }}>
+                  ₹{totalPages * copies * (colorMode === 'color' ? shop.rate_color : shop.rate_bw)}
+                </b>
+              </div>
+              <div>
+                <span>Rate per page</span>
+                <b>₹{colorMode === 'color' ? shop.rate_color : shop.rate_bw}</b>
+              </div>
+            </div>
+          )}
+          <p className="small muted" style={{ marginTop: 4, marginBottom: 10 }}>
+            Final bill is confirmed at the counter.
+          </p>
 
           <button
             className={busy ? 'btn secondary' : 'btn'}
