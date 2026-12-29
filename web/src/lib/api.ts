@@ -1,6 +1,6 @@
 import { BUCKET, SUPABASE_KEY, SUPABASE_URL, supabase } from '../supabase'
 
-export type ShopPublic = { id: string; name: string; active: boolean }
+export type ShopPublic = { id: string; name: string; active: boolean; rate_bw: number; rate_color: number }
 
 export type Shop = {
   id: string
@@ -11,6 +11,8 @@ export type Shop = {
   login: string
   active: boolean
   created_at: string
+  rate_bw: number
+  rate_color: number
 }
 
 export type OrderStatus = 'waiting' | 'printing' | 'printed' | 'denied' | 'failed' | 'expired'
@@ -38,6 +40,8 @@ export type Order = {
   request_id: string
   request_no: number
   file_index: number
+  rate_used: number | null
+  bill_amount: number | null
 }
 
 export type RequestGroup = {
@@ -49,6 +53,7 @@ export type RequestGroup = {
   sides: 'single' | 'duplex'
   created_at: string
   total_pages: number
+  total_bill: number
   files: Order[]
 }
 
@@ -115,7 +120,7 @@ export async function createRequest(input: {
   colorMode: 'bw' | 'color'
   sides: 'single' | 'duplex'
   files: Array<{ filePath: string; fileName: string; mimeType: string; pages: number }>
-}): Promise<Array<{ id: string; order_no: number; request_id: string; request_no: number; file_index: number; status: OrderStatus; created_at: string }>> {
+}): Promise<Array<{ id: string; order_no: number; request_id: string; request_no: number; file_index: number; status: OrderStatus; created_at: string; rate_used: number; bill_amount: number }>> {
   const { data, error } = await supabase.rpc('create_request', {
     p_shop_id: input.shopId,
     p_customer_name: input.customerName,
@@ -128,7 +133,7 @@ export async function createRequest(input: {
     p_pages: input.files.map((f) => f.pages),
   })
   if (error) throw new Error(rpcError(error))
-  return (data ?? []) as Array<{ id: string; order_no: number; request_id: string; request_no: number; file_index: number; status: OrderStatus; created_at: string }>
+  return (data ?? []) as Array<{ id: string; order_no: number; request_id: string; request_no: number; file_index: number; status: OrderStatus; created_at: string; rate_used: number; bill_amount: number }>
 }
 
 export async function approveRequest(requestId: string): Promise<boolean> {
@@ -163,6 +168,8 @@ export async function getRequest(requestId: string): Promise<Array<{
   pages: number
   status: OrderStatus
   order_id: string
+  bill_amount: number | null
+  rate_used: number | null
 }> | null> {
   const { data, error } = await supabase.rpc('get_request', { p_request_id: requestId })
   if (error) throw new Error(rpcError(error))
@@ -180,6 +187,8 @@ export async function getRequest(requestId: string): Promise<Array<{
     pages: number
     status: OrderStatus
     order_id: string
+    bill_amount: number | null
+    rate_used: number | null
   }>
   return rows.length ? rows : null
 }
@@ -209,6 +218,12 @@ export async function myShop(): Promise<Shop | null> {
     .maybeSingle()
   if (error) throw new Error(rpcError(error))
   return (data as Shop | null) ?? null
+}
+
+export async function updateShopRates(rate_bw: number, rate_color: number): Promise<{ ok: boolean; error?: string }> {
+  const { data, error } = await supabase.rpc('update_shop_rates', { p_rate_bw: rate_bw, p_rate_color: rate_color })
+  if (error) throw new Error(rpcError(error))
+  return { ok: Boolean(data), error: undefined }
 }
 
 export async function listOrders(shopId: string): Promise<Order[]> {
