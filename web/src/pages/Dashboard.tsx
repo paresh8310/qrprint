@@ -288,16 +288,16 @@ export default function Dashboard() {
       }
       const label = `${g.request_no}.${f.file_index || 1} ${f.file_name}`
       if (!url) {
-        views.push(`<section class="file"><h2>${escapeHtml(label)}</h2><p>File not available. It may have been deleted.</p></section>`)
+        views.push(`<section class=\"file\"><h2>${escapeHtml(label)}</h2><p>File not available. It may have been deleted.</p></section>`)
         continue
       }
       if (f.mime_type === 'application/pdf') {
         views.push(
-          `<section class="file"><h2>${escapeHtml(label)}</h2><p class="meta">${f.pages} ${f.pages === 1 ? 'page' : 'pages'}</p><iframe src="${escapeHtml(url)}"></iframe></section>`,
+          `<section class=\"file\"><h2>${escapeHtml(label)}</h2><p class=\"meta\">${f.pages} ${f.pages === 1 ? 'page' : 'pages'}</p><iframe src=\"${escapeHtml(url)}\"></iframe></section>`,
         )
       } else {
         views.push(
-          `<section class="file"><h2>${escapeHtml(label)}</h2><p class="meta">${f.pages} ${f.pages === 1 ? 'page' : 'pages'}</p><img src="${escapeHtml(url)}" alt="${escapeHtml(f.file_name)}"></section>`,
+          `<section class=\"file\"><h2>${escapeHtml(label)}</h2><p class=\"meta\">${f.pages} ${f.pages === 1 ? 'page' : 'pages'}</p><img src=\"${escapeHtml(url)}\" alt=\"${escapeHtml(f.file_name)}\"></section>`,
         )
       }
     }
@@ -306,7 +306,7 @@ export default function Dashboard() {
     const colour = g.color_mode === 'color' ? 'Colour' : 'Black and white'
     const sides = g.sides === 'duplex' ? 'Both sides' : 'One side'
     const html =
-      '<!doctype html><html><head><meta charset="utf-8"><title>Print request #' +
+      '<!doctype html><html><head><meta charset=\"utf-8\"><title>Print request #' +
       g.request_no +
       '</title><style>' +
       '@page{margin:10mm}html,body{margin:0;padding:0;font-family:system-ui,sans-serif;color:#14211f}' +
@@ -321,11 +321,11 @@ export default function Dashboard() {
       '.file iframe{width:100%;height:900px;border:1px solid #d9e2e0}' +
       '@media print{.bar{position:static}.btn{display:none}}' +
       '</style></head><body>' +
-      '<div class="bar"><div><h1>Request #' +
+      '<div class=\"bar\"><div><h1>Request #' +
       g.request_no +
       ' - ' +
       escapeHtml(g.customer_name) +
-      '</h1><div class="vals"><span>Copies: ' +
+      '</h1><div class=\"vals\"><span>Copies: ' +
       copies +
       '</span><span>Colour: ' +
       colour +
@@ -333,15 +333,15 @@ export default function Dashboard() {
       sides +
       '</span><span>Total pages: ' +
       g.total_pages +
-      '</span></div></div><button class="btn" id="print-btn" type="button">Print</button></div>' +
+      '</span></div></div><button class=\"btn\" id=\"print-btn\" type=\"button\">Print</button></div>' +
       views.join('') +
       '<script>' +
       'var printed=false;' +
       'function doPrint(){window.print()}' +
-      'window.onload=function(){var b=document.getElementById("print-btn");if(b)b.onclick=doPrint;setTimeout(doPrint,1500)};' +
-      'window.onafterprint=function(){if(printed)return;printed=true;if(window.opener)window.opener.postMessage({type:"qrprint-printed",requestId:' +
+      'window.onload=function(){var b=document.getElementById(\"print-btn\");if(b)b.onclick=doPrint;setTimeout(doPrint,1500)};' +
+      'window.onafterprint=function(){if(printed)return;printed=true;if(window.opener)window.opener.postMessage({type:\"qrprint-printed\",requestId:' +
       JSON.stringify(g.request_id) +
-      '}, "*")};' +
+      '}, \"*\")};' +
       '</script></body></html>'
 
     win.document.open()
@@ -383,7 +383,7 @@ export default function Dashboard() {
     if (!w) return
     const name = escapeHtml(shop.name)
     w.document.write(
-      '<!doctype html><html><head><meta charset="utf-8"><title>' +
+      '<!doctype html><html><head><meta charset=\"utf-8\"><title>' +
         name +
         ' - QR</title><style>' +
         'body{font-family:system-ui,sans-serif;text-align:center;padding:40px;color:#14211f}' +
@@ -392,9 +392,9 @@ export default function Dashboard() {
         'small{font-size:13px;color:#5b6b68;word-break:break-all}' +
         '</style></head><body><h1>' +
         name +
-        '</h1><p>Scan to upload and print</p><img src="' +
+        '</h1><p>Scan to upload and print</p><img src=\"' +
         qr +
-        '" alt="QR code"><small>' +
+        '\" alt=\"QR code\"><small>' +
         escapeHtml(shopLink(shop.id)) +
         '</small><script>window.onload=function(){window.print()}</script></body></html>',
     )
@@ -408,9 +408,9 @@ export default function Dashboard() {
 
   if (loading) {
     return (
-      <main className="page">
-        <div className="wrap">
-          <p className="muted">Loading...</p>
+      <main className=\"page\">
+        <div className=\"wrap\">
+          <p className=\"muted\">Loading...</p>
         </div>
       </main>
     )
@@ -418,10 +418,10 @@ export default function Dashboard() {
 
   if (!shop) {
     return (
-      <main className="page">
-        <div className="wrap">
-          {error && <p className="alert error">{error}</p>}
-          <a className="btn secondary" href="#/login">
+      <main className=\"page\">
+        <div className=\"wrap\">
+          {error && <p className=\"alert error\">{error}</p>}
+          <a className=\"btn secondary\" href=\"#/login\">
             Go to login
           </a>
         </div>
@@ -433,81 +433,81 @@ export default function Dashboard() {
   const downloadName = `${shop.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-qr.png`
 
   return (
-    <main className="page">
-      <div className="wrap">
-        <p className="eyebrow">Shop dashboard</p>
+    <main className=\"page\">
+      <div className=\"wrap\">
+        <p className=\"eyebrow\">Shop dashboard</p>
         <h1>{shop.name}</h1>
-        <p className="muted">
+        <p className=\"muted\">
           {[shop.address, shop.city].filter(Boolean).join(', ') || 'Permanent shop link and orders'}
         </p>
 
-        {error && <p className="alert error">{error}</p>}
-        {notice && <p className="alert ok">{notice}</p>}
+        {error && <p className=\"alert error\">{error}</p>}
+        {notice && <p className=\"alert ok\">{notice}</p>}
 
-        <section className="card poster">
+        <section className=\"card poster\">
           <h2>Counter QR code</h2>
-          <p className="muted">This QR is permanent. It keeps working when orders change.</p>
-          {qr && <img className="qr" src={qr} alt={`QR code for ${shop.name}`} />}
-          <p className="small muted link-text">{link}</p>
-          <div className="row">
-            <a className="btn secondary" href={qr} download={downloadName}>
+          <p className=\"muted\">This QR is permanent. It keeps working when orders change.</p>
+          {qr && <img className=\"qr\" src={qr} alt={`QR code for ${shop.name}`} />}
+          <p className=\"small muted link-text\">{link}</p>
+          <div className=\"row\">
+            <a className=\"btn secondary\" href={qr} download={downloadName}>
               Download QR
             </a>
-            <button className="btn secondary" type="button" onClick={printQr}>
+            <button className=\"btn secondary\" type=\"button\" onClick={printQr}>
               Print QR
             </button>
           </div>
         </section>
 
         {/* Today summary */}
-        <section className="card" style={{ marginBottom: 20 }}>
+        <section className=\"card\" style={{ marginBottom: 20 }}>
           <h2>Today</h2>
           <div style={{ display: 'flex', justifyContent: 'space-around', textAlign: 'center' }}>
             <div>
-              <span className="muted">Requests</span>
+              <span className=\"muted\">Requests</span>
               <div style={{ fontWeight: 800, fontSize: '1.4rem' }}>{todayRequests}</div>
             </div>
             <div>
-              <span className="muted">Pages</span>
+              <span className=\"muted\">Pages</span>
               <div style={{ fontWeight: 800, fontSize: '1.4rem' }}>{todayPages}</div>
             </div>
             <div>
-              <span className="muted">Collection</span>
+              <span className=\"muted\">Collection</span>
               <div style={{ fontWeight: 800, fontSize: '1.4rem', color: 'var(--brand)' }}>₹{todayCollection}</div>
             </div>
           </div>
         </section>
 
-        <section className="card" style={{ marginBottom: 20 }}>
+        <section className=\"card\" style={{ marginBottom: 20 }}>
           <h2>Shop rates</h2>
-          <p className="muted">Price per page. Changes apply to new requests.</p>
-          <div className="field" style={{ marginBottom: 8 }}>
+          <p className=\"muted\">Price per page. Changes apply to new requests.</p>
+          <div className=\"field\" style={{ marginBottom: 8 }}>
             <label>Black and white</label>
             <input
-              type="number"
+              type=\"number\"
               value={rateBw}
               onChange={(e) => setRateBw(e.target.value)}
-              min="0"
-              max="1000"
-              step="1"
+              min=\"0\"
+              max=\"1000\"
+              step=\"1\"
             />
-            <span className="muted">₹</span>
+            <span className=\"muted\">₹</span>
           </div>
-          <div className="field" style={{ marginBottom: 8 }}>
+          <div className=\"field\" style={{ marginBottom: 8 }}>
             <label>Colour</label>
             <input
-              type="number"
+              type=\"number\"
               value={rateColor}
               onChange={(e) => setRateColor(e.target.value)}
-              min="0"
-              max="1000"
-              step="1"
+              min=\"0\"
+              max=\"1000\"
+              step=\"1\"
             />
-            <span className="muted">₹</span>
+            <span className=\"muted\">₹</span>
           </div>
           <button
             className={ratesBusy ? 'btn secondary' : 'btn'}
-            type="button"
+            type=\"button\"
             disabled={ratesBusy}
             onClick={() => {
               setRatesBusy(true)
@@ -528,60 +528,63 @@ export default function Dashboard() {
           >
             Save rates
           </button>
-          {ratesNotice && <p className="alert ok" style={{ marginTop: 8 }}>{ratesNotice}</p>}
+          {ratesNotice && <p className=\"alert ok\" style={{ marginTop: 8 }}>{ratesNotice}</p>}
         </section>
 
-        <section className="card">
+        <section className=\"card\">
           <h2>Requests</h2>
-          <p className="muted small">Refreshes by itself every 3 seconds.</p>
+          <p className=\"muted small\">Refreshes by itself every 3 seconds.</p>
           {groups.length === 0 ? (
-            <p className="muted">No requests yet. Share your QR code with customers.</p>
+            <p className=\"muted\">No requests yet. Share your QR code with customers.</p>
           ) : (
-            <ul className="order-list">
+            <ul className=\"order-list\">
               {groups.map((g) => {
                 const status = groupStatus(g)
                 const busy = busyId === g.request_id
                 const hasWaiting = g.files.some((f) => f.status === 'waiting')
                 return (
-                  <li className="order-item" key={g.request_id}>
-                    <div className="order-top">
+                  <li className=\"order-item\" key={g.request_id}>
+                    <div className=\"order-top\">
                       <b>#{g.request_no}</b>
                       <span className={`badge ${status === 'partial' ? 'printing' : status}`}>
                         {groupLabel(status)}
                       </span>
                     </div>
-                    <div className="order-meta">
+                    <div className=\"order-meta\">
                       <b>{g.customer_name}</b>
                     </div>
-                    <div className="order-meta">
+                    <div className=\"order-meta\">
                       {g.total_pages} {g.total_pages === 1 ? 'page' : 'pages'} · {g.copies}{' '}
                       {g.copies === 1 ? 'copy' : 'copies'} ·{' '}
                       {g.color_mode === 'color' ? 'Colour' : 'Black and white'} ·{' '}
                       {g.sides === 'duplex' ? 'Both sides' : 'One side'}
                     </div>
-                    <div className="order-meta">{orderTime(g.created_at)}</div>
+                    <div className=\"order-meta\">
+                      <b style={{ color: 'var(--brand)' }}>Bill: ₹{g.total_bill}</b>
+                    </div>
+                    <div className=\"order-meta\">{orderTime(g.created_at)}</div>
                     {g.files.some((f) => f.error) && (
-                      <div className="order-meta error-text">
+                      <div className=\"order-meta error-text\">
                         Print error: {g.files.find((f) => f.error)?.error}
                       </div>
                     )}
-                    <ul className="order-list" style={{ marginTop: 8 }}>
+                    <ul className=\"order-list\" style={{ marginTop: 8 }}>
                       {g.files.map((f) => (
-                        <li className="order-item" key={f.id} style={{ padding: 8 }}>
-                          <div className="order-top">
-                            <span className="file-name">
+                        <li className=\"order-item\" key={f.id} style={{ padding: 8 }}>
+                          <div className=\"order-top\">
+                            <span className=\"file-name\">
                               {g.request_no}.{f.file_index || 1} {f.file_name}
                             </span>
                             <span className={`badge ${f.status}`}>{STATUS_LABEL[f.status]}</span>
                           </div>
-                          <div className="order-meta">
+                          <div className=\"order-meta\">
                             {f.pages} {f.pages === 1 ? 'page' : 'pages'}
                           </div>
-                          <div className="order-actions">
+                          <div className=\"order-actions\">
                             {canOpen(f) && (
                               <button
-                                className="btn secondary small-btn"
-                                type="button"
+                                className=\"btn secondary small-btn\"
+                                type=\"button\"
                                 onClick={() => onOpen(f)}
                               >
                                 Open file
@@ -591,20 +594,20 @@ export default function Dashboard() {
                         </li>
                       ))}
                     </ul>
-                    <div className="order-actions">
+                    <div className=\"order-actions\">
                       {hasWaiting && (
                         <>
                           <button
-                            className="btn small-btn"
-                            type="button"
+                            className=\"btn small-btn\"
+                            type=\"button\"
                             disabled={busy}
                             onClick={() => onApprove(g)}
                           >
                             Approve
                           </button>
                           <button
-                            className="btn danger small-btn"
-                            type="button"
+                            className=\"btn danger small-btn\"
+                            type=\"button\"
                             disabled={busy}
                             onClick={() => onDeny(g)}
                           >
@@ -620,11 +623,11 @@ export default function Dashboard() {
           )}
         </section>
 
-        <div className="row">
-          <a className="btn secondary" href="#/">
+        <div className=\"row\">
+          <a className=\"btn secondary\" href=\"#/\">
             Home
           </a>
-          <button className="btn secondary" type="button" onClick={signOut}>
+          <button className=\"btn secondary\" type=\"button\" onClick={signOut}>
             Sign out
           </button>
         </div>
