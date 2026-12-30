@@ -346,7 +346,7 @@ export default function Dashboard() {
       '.file h2{font-size:15px;margin:0 0 2px}' +
       '.file img{max-width:100%;height:auto;display:block;margin:8px 0}' +
       '.file iframe{width:100%;height:900px;border:1px solid #d9e2e0}' +
-      '@media print{.bar{position:static}.btn{display:none}}' +
+      '@media print{.bar,.btn,.file h2,.file .meta{display:none}.file{padding:0}.file img{margin:0}body{-webkit-print-color-adjust:exact;print-color-adjust:exact}}' +
       '</style></head><body>' +
       '<div class="bar"><div><h1>Request #' +
       g.request_no +
