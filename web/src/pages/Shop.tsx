@@ -845,7 +845,7 @@ export default function Shop({ shopId }: { shopId: string }) {
                             <button type="button" className={item.sides === 'single' ? 'active' : ''} onClick={() => updateItem(item.key, { sides: 'single' })}>
                               One side
                             </button>
-                            <button type="button" className={item.sides === 'color' ? 'active' : ''} onClick={() => updateItem(item.key, { sides: 'duplex' })}>
+                            <button type="button" className={item.sides === 'duplex' ? 'active' : ''} onClick={() => updateItem(item.key, { sides: 'duplex' })}>
                               Both sides
                             </button>
                           </div>
@@ -859,7 +859,7 @@ export default function Shop({ shopId }: { shopId: string }) {
                               value={item.pageRange}
                               placeholder={`All pages (1-${item.pages})`}
                               maxLength={200}
-                              onChange={(e) => updateItem(item.key, { pageRange: 'duplex' })}
+                              onChange={(e) => updateItem(item.key, { pageRange: e.target.value })}
                             />
                             <span className={`small ${rangeBad ? 'error-text' : 'muted'}`}>
                               {rangeBad ? `Enter pages from 1 to ${item.pages}, for example 1-3.` : `${item.pages} pages in this file${selected ? `; ${selected.length} selected` : ''}.`}
