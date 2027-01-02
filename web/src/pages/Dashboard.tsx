@@ -254,6 +254,7 @@ export default function Dashboard() {
   >(null)
 
   const [editSettingsId, setEditSettingsId] = useState('')
+  const [previewTarget, setPreviewTarget] = useState<RequestGroup | null>(null)
   const [editCopies, setEditCopies] = useState(1)
   const [editColor, setEditColor] = useState<'bw' | 'color'>('bw')
   const [editSides, setEditSides] = useState<'single' | 'duplex'>('single')
@@ -268,6 +269,7 @@ export default function Dashboard() {
   } | null>(null)
 
   const [query, setQuery] = useState('')
+  const [statusFilter, setStatusFilter] = useState('all')
   const [debouncedQuery, setDebouncedQuery] = useState('')
   const [page, setPage] = useState(1)
   const [totalRequests, setTotalRequests] = useState(0)
@@ -277,6 +279,10 @@ export default function Dashboard() {
   const fetchSeq = useRef(0)
 
   const groups = useMemo(() => groupOrders(orders), [orders])
+  const filteredGroups = useMemo(() => {
+    if (statusFilter === 'all') return groups
+    return groups.filter((g) => groupStatus(g) === statusFilter)
+  }, [groups, statusFilter])
 
   // Wait 300 ms after the last key press before searching.
   useEffect(() => {
@@ -327,8 +333,6 @@ export default function Dashboard() {
 
   const pageCount = Math.max(1, Math.ceil(totalRequests / PAGE_SIZE))
   const safePage = Math.min(page, pageCount)
-  const pagedGroups = groups
-
   useEffect(() => {
     let alive = true
     async function start() {
@@ -1015,6 +1019,18 @@ export default function Dashboard() {
         <section className="card">
           <h2>Requests</h2>
           <p className="muted small">Refreshes by itself every 3 seconds.</p>
+          <div className="status-filter">
+            {['all', 'waiting', 'printing', 'printed', 'denied'].map((s) => (
+              <button
+                key={s}
+                type="button"
+                className={`status-chip ${statusFilter === s ? 'active' : ''}`}
+                onClick={() => setStatusFilter(s)}
+              >
+                {s === 'all' ? 'All' : STATUS_LABEL[s as OrderStatus] || s}
+              </button>
+            ))}
+          </div>
           <div className="field" style={{ marginBottom: 10 }}>
             <label htmlFor="request-search">Search requests</label>
             <input
@@ -1031,13 +1047,13 @@ export default function Dashboard() {
               <div className="skeleton skeleton-line" />
               <div className="skeleton skeleton-line short" />
             </>
-          ) : groups.length === 0 ? (
+          ) : filteredGroups.length === 0 ? (
             <p className="muted">
-              {debouncedQuery ? 'No requests match your search.' : 'No requests yet. Share your QR code with customers.'}
+              {debouncedQuery || statusFilter !== 'all' ? 'No requests match your filters.' : 'No requests yet. Share your QR code with customers.'}
             </p>
           ) : (
             <ul className="order-list">
-              {pagedGroups.map((g) => {
+              {filteredGroups.map((g) => {
                 const status = groupStatus(g)
                 const busy = busyId !== ''
                 const hasWaiting = g.files.some((f) => f.status === 'waiting')
@@ -1045,6 +1061,16 @@ export default function Dashboard() {
                   <li className="order-item" key={g.request_id}>
                     <div className="order-top">
                       <b>#{g.request_no}</b>
+                      <button
+                        type="button"
+                        className="copy-btn"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(String(g.request_no))
+                          setNotice(`Copied request number ${g.request_no}.`)
+                        }}
+                      >
+                        Copy
+                      </button>
                       <span className={`badge ${status}`}>
                         {groupLabel(status)}
                       </span>
@@ -1234,7 +1260,7 @@ export default function Dashboard() {
                             className="btn small-btn"
                             type="button"
                             disabled={busy}
-                            onClick={() => onApprove(g)}
+                            onClick={() => setPreviewTarget(g)}
                           >
                             {g.files.length > 1 ? 'Approve all pending' : 'Approve'}
                           </button>
@@ -1283,6 +1309,26 @@ export default function Dashboard() {
           <section className="card">
             <h2>Print rates</h2>
             <p className="muted">Price per page. Customers see the bill before they send files.</p>
+            <div className="rate-presets">
+              {[
+                { label: 'A4 B&W', bw: 2, color: 5 },
+                { label: 'A4 Colour', bw: 2, color: 8 },
+                { label: 'A3', bw: 5, color: 12 },
+                { label: 'Card', bw: 10, color: 15 },
+              ].map((p) => (
+                <button
+                  key={p.label}
+                  type="button"
+                  className="rate-preset"
+                  onClick={() => {
+                    setRateBw(String(p.bw))
+                    setRateColor(String(p.color))
+                  }}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
             <div className="rates-row">
               <label className="rate-field">
                 <span>Black and white</span>
@@ -1338,6 +1384,16 @@ export default function Dashboard() {
                 Print QR
               </button>
             </div>
+            <div className="share-row">
+              <a
+                className="btn secondary small-btn"
+                href={`https://wa.me/?text=${encodeURIComponent(`Print at ${shop.name}: ${link}`)}`}
+                target="_blank"
+                rel="noopener"
+              >
+                Share on WhatsApp
+              </a>
+            </div>
           </section>
         </div>
 
@@ -1350,6 +1406,39 @@ export default function Dashboard() {
           </button>
         </div>
       </div>
+      {previewTarget && (
+        <div className="modal-back" onClick={() => setPreviewTarget(null)}>
+          <div className="preview-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h2>Print preview</h2>
+              <button type="button" className="btn secondary small-btn" onClick={() => setPreviewTarget(null)}>Close</button>
+            </div>
+            <p className="muted small">Request #{previewTarget.request_no} · {previewTarget.customer_name}</p>
+            {previewTarget.files.filter((f) => f.status === 'waiting').map((f) => (
+              <div className="preview-row" key={f.id}>
+                <span>{f.file_name}</span>
+                <span>{f.print_pages || f.pages} pages · {f.copies} copies · {f.color_mode === 'color' ? 'Colour' : 'B&W'} · {f.sides === 'duplex' ? 'Both sides' : 'One side'}</span>
+              </div>
+            ))}
+            <div className="order-actions" style={{ marginTop: 12 }}>
+              <button
+                className="btn small-btn"
+                type="button"
+                disabled={busyId !== ''}
+                onClick={() => {
+                  const g = previewTarget
+                  setPreviewTarget(null)
+                  onApprove(g)
+                }}
+              >
+                Approve and print
+              </button>
+              <button className="btn secondary small-btn" type="button" onClick={() => setPreviewTarget(null)}>Cancel</button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {ownerImgEditor && (
         <ImageEditor
           src={ownerImgEditor.url}
