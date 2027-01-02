@@ -475,6 +475,47 @@ h2 { font-size: 20px; margin: 0 0 6px; font-weight: 700; }
   body::before, body::after { animation: none; }
 }
 
+/* skeleton loaders */
+.skeleton {
+  border-radius: 10px;
+  background: linear-gradient(90deg, #e2e8f0 25%, #f1f5f9 37%, #e2e8f0 63%);
+  background-size: 400% 100%;
+  animation: skeletonShimmer 1.3s ease infinite;
+}
+@keyframes skeletonShimmer {
+  0% { background-position: 100% 0; }
+  100% { background-position: 0 0; }
+}
+.skeleton-title { height: 34px; width: 60%; margin: 8px 0 10px; }
+.skeleton-sub { height: 16px; width: 40%; margin-bottom: 18px; }
+.skeleton-qr { height: 240px; width: 240px; max-width: 100%; margin: 8px auto 16px; border-radius: 18px; }
+.skeleton-line { height: 16px; width: 100%; margin: 8px 0; }
+.skeleton-line.short { width: 55%; }
+
+/* search box and pager */
+.search-input {
+  width: 100%;
+  border: 1.5px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+  font-size: 16px;
+  background: #fff;
+  color: var(--ink);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.search-input:focus {
+  outline: none;
+  border-color: var(--brand);
+  box-shadow: 0 0 0 4px rgba(99,102,241,0.15);
+}
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 14px;
+}
+
 /* print view styles are inline in Dashboard; keep here minimal for any print */
 @media print {
   body::before, body::after { display: none; }

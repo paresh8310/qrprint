@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { adminCall, errorText, type Shop } from '../lib/api'
+import { timingSummary } from '../lib/metrics'
 import { shopLink } from '../supabase'
 
 type Creds = { username: string; password: string }
@@ -309,8 +310,33 @@ export default function Admin() {
           )}
         </section>
 
+        <section className="card">
+          <h2>API latency (this session)</h2>
+          <p className="muted">P95 is the time 95% of API calls finished within.</p>
+          <div className="summary-box">
+            <div>
+              <span>Calls</span>
+              <b>{timingSummary().count}</b>
+            </div>
+            <div>
+              <span>P50</span>
+              <b>{timingSummary().p50} ms</b>
+            </div>
+            <div>
+              <span>P95</span>
+              <b>{timingSummary().p95} ms</b>
+            </div>
+            <div>
+              <span>Worst call</span>
+              <b>{timingSummary().max} ms</b>
+            </div>
+          </div>
+        </section>
+
         <div className="row">
-          <a className="btn secondary" href="#/">Home</a>
+          <a className="btn secondary" href="#/">
+            Home
+          </a>
           <button className="btn secondary" type="button" onClick={signOutAdmin}>
             Sign out
           </button>

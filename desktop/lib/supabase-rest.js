@@ -32,6 +32,7 @@ async function signIn(config) {
     method: 'POST',
     headers: { ...headers(config), 'Content-Type': 'application/json' },
     body: JSON.stringify({ email: toEmail(config.login), password: config.password }),
+    signal: AbortSignal.timeout(15000),
   })
   const body = await parse(res)
   if (!res.ok) {
@@ -50,6 +51,7 @@ async function rpc(config, token, fn, args) {
     method: 'POST',
     headers: { ...headers(config, token), 'Content-Type': 'application/json' },
     body: JSON.stringify(args || {}),
+    signal: AbortSignal.timeout(15000),
   })
   const body = await parse(res)
   if (!res.ok) {
@@ -64,6 +66,7 @@ async function rpc(config, token, fn, args) {
 async function getOwnShop(config, token) {
   const res = await fetch(`${baseUrl(config)}/rest/v1/shops?select=id,name,active`, {
     headers: headers(config, token),
+    signal: AbortSignal.timeout(15000),
   })
   const body = await parse(res)
   if (!res.ok) throw new Error((body && body.message) || `Request failed (${res.status})`)
@@ -73,7 +76,7 @@ async function getOwnShop(config, token) {
 async function listOrders(config, token) {
   const res = await fetch(
     `${baseUrl(config)}/rest/v1/orders?select=*&order=created_at.desc&limit=30`,
-    { headers: headers(config, token) },
+    { headers: headers(config, token), signal: AbortSignal.timeout(15000) },
   )
   const body = await parse(res)
   if (!res.ok) throw new Error((body && body.message) || `Request failed (${res.status})`)
@@ -95,6 +98,7 @@ async function signedFileUrl(config, token, filePath) {
       method: 'POST',
       headers: { ...headers(config, token), 'Content-Type': 'application/json' },
       body: JSON.stringify({ expiresIn: 120 }),
+      signal: AbortSignal.timeout(15000),
     },
   )
   const body = await parse(res)
@@ -113,6 +117,7 @@ async function deleteFile(config, token, filePath) {
     {
       method: 'DELETE',
       headers: headers(config, token),
+      signal: AbortSignal.timeout(15000),
     },
   )
   return res.ok || res.status === 404

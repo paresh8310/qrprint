@@ -18,7 +18,18 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Integration tests
+        run: node --test desktop/scripts/integration.test.js
+
   build:
+    needs: test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -41,5 +52,47 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+
+  health:
+    needs: deploy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check live site
+        run: |
+          for i in 1 2 3 4 5; do
+            if curl -fsS https://paresh8310.github.io/qrprint/ | grep -q 'id="root"'; then
+              echo "Live site is up."
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "Live site health check failed."
+          exit 1
+
+  rollback:
+    needs: health
+    if: failure() && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Check out previous commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.before }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+        working-directory: web
+      - run: npm run build
+        working-directory: web
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/dist
       - id: deployment
         uses: actions/deploy-pages@v4

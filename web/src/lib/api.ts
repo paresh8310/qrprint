@@ -1,4 +1,5 @@
 import { BUCKET, SUPABASE_KEY, SUPABASE_URL, supabase } from '../supabase'
+import { recordTiming } from './metrics'
 
 export type ShopPublic = { id: string; name: string; active: boolean; rate_bw: number; rate_color: number }
 
@@ -64,6 +65,31 @@ export type CreatedOrder = {
   created_at: string
 }
 
+const REQUEST_TIMEOUT_MS = 15000
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error('Request timed out. Check your connection and try again.')),
+      ms,
+    )
+  })
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timer) clearTimeout(timer)
+  })
+}
+
+// All API calls get a timeout and a timing sample for the P95 counter.
+async function timed<T>(name: string, run: () => Promise<T>): Promise<T> {
+  const start = performance.now()
+  try {
+    return await withTimeout(Promise.resolve().then(run), REQUEST_TIMEOUT_MS)
+  } finally {
+    recordTiming(name, performance.now() - start)
+  }
+}
+
 // Shops log in with an email or a username. A username maps to <name>@qrprint.app.
 export function loginToEmail(login: string): string {
   const value = login.trim().toLowerCase()
@@ -78,14 +104,16 @@ function rpcError(error: { message: string }): string {
   return error.message || 'Something went wrong. Please try again.'
 }
 
-export async function getShop(shopId: string): Promise<ShopPublic | null> {
-  const { data, error } = await supabase.rpc('get_shop', { p_shop_id: shopId })
-  if (error) throw new Error(rpcError(error))
-  const rows = (data ?? []) as ShopPublic[]
-  return rows.length ? rows[0] : null
+export function getShop(shopId: string): Promise<ShopPublic | null> {
+  return timed('get_shop', async () => {
+    const { data, error } = await supabase.rpc('get_shop', { p_shop_id: shopId })
+    if (error) throw new Error(rpcError(error))
+    const rows = (data ?? []) as ShopPublic[]
+    return rows.length ? rows[0] : null
+  })
 }
 
-export async function createOrder(input: {
+export function createOrder(input: {
   shopId: string
   customerName: string
   filePath: string
@@ -95,66 +123,80 @@ export async function createOrder(input: {
   copies: number
   colorMode: 'bw' | 'color'
   sides: 'single' | 'duplex'
+  idempotencyKey?: string
 }): Promise<CreatedOrder> {
-  const { data, error } = await supabase.rpc('create_order', {
-    p_shop_id: input.shopId,
-    p_customer_name: input.customerName,
-    p_file_path: input.filePath,
-    p_file_name: input.fileName,
-    p_mime_type: input.mimeType,
-    p_pages: input.pages,
-    p_copies: input.copies,
-    p_color_mode: input.colorMode,
-    p_sides: input.sides,
+  return timed('create_order', async () => {
+    const { data, error } = await supabase.rpc('create_order', {
+      p_shop_id: input.shopId,
+      p_customer_name: input.customerName,
+      p_file_path: input.filePath,
+      p_file_name: input.fileName,
+      p_mime_type: input.mimeType,
+      p_pages: input.pages,
+      p_copies: input.copies,
+      p_color_mode: input.colorMode,
+      p_sides: input.sides,
+      p_idempotency_key: input.idempotencyKey ?? null,
+    })
+    if (error) throw new Error(rpcError(error))
+    const created = ((data ?? []) as CreatedOrder[])[0]
+    if (!created) throw new Error('Order was not created. Please try again.')
+    return created
   })
-  if (error) throw new Error(rpcError(error))
-  const created = ((data ?? []) as CreatedOrder[])[0]
-  if (!created) throw new Error('Order was not created. Please try again.')
-  return created
 }
 
-export async function createRequest(input: {
+export function createRequest(input: {
   shopId: string
   customerName: string
   copies: number
   colorMode: 'bw' | 'color'
   sides: 'single' | 'duplex'
   files: Array<{ filePath: string; fileName: string; mimeType: string; pages: number }>
+  idempotencyKey?: string
 }): Promise<Array<{ id: string; order_no: number; request_id: string; request_no: number; file_index: number; status: OrderStatus; created_at: string; rate_used: number; bill_amount: number }>> {
-  const { data, error } = await supabase.rpc('create_request', {
-    p_shop_id: input.shopId,
-    p_customer_name: input.customerName,
-    p_copies: input.copies,
-    p_color_mode: input.colorMode,
-    p_sides: input.sides,
-    p_file_paths: input.files.map((f) => f.filePath),
-    p_file_names: input.files.map((f) => f.fileName),
-    p_mime_types: input.files.map((f) => f.mimeType),
-    p_pages: input.files.map((f) => f.pages),
+  return timed('create_request', async () => {
+    const { data, error } = await supabase.rpc('create_request', {
+      p_shop_id: input.shopId,
+      p_customer_name: input.customerName,
+      p_copies: input.copies,
+      p_color_mode: input.colorMode,
+      p_sides: input.sides,
+      p_file_paths: input.files.map((f) => f.filePath),
+      p_file_names: input.files.map((f) => f.fileName),
+      p_mime_types: input.files.map((f) => f.mimeType),
+      p_pages: input.files.map((f) => f.pages),
+      p_idempotency_key: input.idempotencyKey ?? null,
+    })
+    if (error) throw new Error(rpcError(error))
+    return (data ?? []) as Array<{ id: string; order_no: number; request_id: string; request_no: number; file_index: number; status: OrderStatus; created_at: string; rate_used: number; bill_amount: number }>
   })
-  if (error) throw new Error(rpcError(error))
-  return (data ?? []) as Array<{ id: string; order_no: number; request_id: string; request_no: number; file_index: number; status: OrderStatus; created_at: string; rate_used: number; bill_amount: number }>
 }
 
-export async function approveRequest(requestId: string): Promise<boolean> {
-  const { data, error } = await supabase.rpc('approve_request', { p_request_id: requestId })
-  if (error) throw new Error(rpcError(error))
-  return Boolean(data)
+export function approveRequest(requestId: string): Promise<boolean> {
+  return timed('approve_request', async () => {
+    const { data, error } = await supabase.rpc('approve_request', { p_request_id: requestId })
+    if (error) throw new Error(rpcError(error))
+    return Boolean(data)
+  })
 }
 
-export async function denyRequest(requestId: string): Promise<boolean> {
-  const { data, error } = await supabase.rpc('deny_request', { p_request_id: requestId })
-  if (error) throw new Error(rpcError(error))
-  return Boolean(data)
+export function denyRequest(requestId: string): Promise<boolean> {
+  return timed('deny_request', async () => {
+    const { data, error } = await supabase.rpc('deny_request', { p_request_id: requestId })
+    if (error) throw new Error(rpcError(error))
+    return Boolean(data)
+  })
 }
 
-export async function claimRequestForBrowser(requestId: string): Promise<boolean> {
-  const { data, error } = await supabase.rpc('claim_request_for_browser', { p_request_id: requestId })
-  if (error) throw new Error(rpcError(error))
-  return Boolean(data)
+export function claimRequestForBrowser(requestId: string): Promise<boolean> {
+  return timed('claim_request_for_browser', async () => {
+    const { data, error } = await supabase.rpc('claim_request_for_browser', { p_request_id: requestId })
+    if (error) throw new Error(rpcError(error))
+    return Boolean(data)
+  })
 }
 
-export async function getRequest(requestId: string): Promise<Array<{
+export function getRequest(requestId: string): Promise<Array<{
   request_id: string
   request_no: number
   customer_name: string
@@ -171,89 +213,130 @@ export async function getRequest(requestId: string): Promise<Array<{
   bill_amount: number | null
   rate_used: number | null
 }> | null> {
-  const { data, error } = await supabase.rpc('get_request', { p_request_id: requestId })
-  if (error) throw new Error(rpcError(error))
-  const rows = (data ?? []) as Array<{
-    request_id: string
-    request_no: number
-    customer_name: string
-    copies: number
-    color_mode: 'bw' | 'color'
-    sides: 'single' | 'duplex'
-    created_at: string
-    total_pages: number
-    file_index: number
-    file_name: string
-    pages: number
-    status: OrderStatus
-    order_id: string
-    bill_amount: number | null
-    rate_used: number | null
-  }>
-  return rows.length ? rows : null
+  return timed('get_request', async () => {
+    const { data, error } = await supabase.rpc('get_request', { p_request_id: requestId })
+    if (error) throw new Error(rpcError(error))
+    const rows = (data ?? []) as Array<{
+      request_id: string
+      request_no: number
+      customer_name: string
+      copies: number
+      color_mode: 'bw' | 'color'
+      sides: 'single' | 'duplex'
+      created_at: string
+      total_pages: number
+      file_index: number
+      file_name: string
+      pages: number
+      status: OrderStatus
+      order_id: string
+      bill_amount: number | null
+      rate_used: number | null
+    }>
+    return rows.length ? rows : null
+  })
 }
 
-export async function finishOrder(orderId: string, result: 'printed' | 'cancelled' | 'failed', error?: string | null): Promise<boolean> {
-  const { data, error: e } = await supabase.rpc('finish_order', { p_order_id: orderId, p_result: result, p_error: error ?? null })
-  if (e) throw new Error(rpcError(e))
-  return Boolean(data)
+export function finishOrder(orderId: string, result: 'printed' | 'cancelled' | 'failed', error?: string | null): Promise<boolean> {
+  return timed('finish_order', async () => {
+    const { data, error: e } = await supabase.rpc('finish_order', { p_order_id: orderId, p_result: result, p_error: error ?? null })
+    if (e) throw new Error(rpcError(e))
+    return Boolean(data)
+  })
 }
 
-export async function getOrder(
+// Finish all files of a request in one RPC call.
+export function finishRequest(requestId: string, result: 'printed' | 'cancelled' | 'failed', error?: string | null): Promise<boolean> {
+  return timed('finish_request', async () => {
+    const { data, error: e } = await supabase.rpc('finish_request', { p_request_id: requestId, p_result: result, p_error: error ?? null })
+    if (e) throw new Error(rpcError(e))
+    return Array.isArray(data) && data.length > 0
+  })
+}
+
+export function getOrder(
   orderId: string,
 ): Promise<{ order_no: number; status: OrderStatus } | null> {
-  const { data, error } = await supabase.rpc('get_order', { p_order_id: orderId })
-  if (error) throw new Error(rpcError(error))
-  const rows = (data ?? []) as { order_no: number; status: OrderStatus }[]
-  return rows.length ? rows[0] : null
+  return timed('get_order', async () => {
+    const { data, error } = await supabase.rpc('get_order', { p_order_id: orderId })
+    if (error) throw new Error(rpcError(error))
+    const rows = (data ?? []) as { order_no: number; status: OrderStatus }[]
+    return rows.length ? rows[0] : null
+  })
 }
 
-export async function myShop(): Promise<Shop | null> {
-  const { data: userData } = await supabase.auth.getUser()
-  if (!userData.user) return null
-  const { data, error } = await supabase
-    .from('shops')
-    .select('*')
-    .eq('owner_id', userData.user.id)
-    .maybeSingle()
-  if (error) throw new Error(rpcError(error))
-  return (data as Shop | null) ?? null
+export function myShop(): Promise<Shop | null> {
+  return timed('my_shop', async () => {
+    const { data: userData } = await supabase.auth.getUser()
+    if (!userData.user) return null
+    const { data, error } = await supabase
+      .from('shops')
+      .select('*')
+      .eq('owner_id', userData.user.id)
+      .maybeSingle()
+    if (error) throw new Error(rpcError(error))
+    return (data as Shop | null) ?? null
+  })
 }
 
-export async function updateShopRates(rate_bw: number, rate_color: number): Promise<{ ok: boolean; error?: string }> {
-  const { data, error } = await supabase.rpc('update_shop_rates', { p_rate_bw: rate_bw, p_rate_color: rate_color })
-  if (error) throw new Error(rpcError(error))
-  return { ok: Boolean(data), error: undefined }
+export function updateShopRates(rate_bw: number, rate_color: number): Promise<{ ok: boolean; error?: string }> {
+  return timed('update_shop_rates', async () => {
+    const { data, error } = await supabase.rpc('update_shop_rates', { p_rate_bw: rate_bw, p_rate_color: rate_color })
+    if (error) throw new Error(rpcError(error))
+    return { ok: Boolean(data), error: undefined }
+  })
 }
 
-export async function listOrders(shopId: string): Promise<Order[]> {
-  const { data, error } = await supabase
-    .from('orders')
-    .select('*')
-    .eq('shop_id', shopId)
-    .order('created_at', { ascending: false })
-    .limit(100)
-  if (error) throw new Error(rpcError(error))
-  return (data ?? []) as Order[]
+export function listOrders(shopId: string): Promise<Order[]> {
+  return timed('list_orders', async () => {
+    const { data, error } = await supabase
+      .from('orders')
+      .select('*')
+      .eq('shop_id', shopId)
+      .order('created_at', { ascending: false })
+      .limit(100)
+    if (error) throw new Error(rpcError(error))
+    return (data ?? []) as Order[]
+  })
 }
 
-export async function approveOrder(orderId: string): Promise<boolean> {
-  const { data, error } = await supabase.rpc('approve_order', { p_order_id: orderId })
-  if (error) throw new Error(rpcError(error))
-  return Boolean(data)
+export function approveOrder(orderId: string): Promise<boolean> {
+  return timed('approve_order', async () => {
+    const { data, error } = await supabase.rpc('approve_order', { p_order_id: orderId })
+    if (error) throw new Error(rpcError(error))
+    return Boolean(data)
+  })
 }
 
-export async function denyOrder(orderId: string): Promise<boolean> {
-  const { data, error } = await supabase.rpc('deny_order', { p_order_id: orderId })
-  if (error) throw new Error(rpcError(error))
-  return Boolean(data)
+export function denyOrder(orderId: string): Promise<boolean> {
+  return timed('deny_order', async () => {
+    const { data, error } = await supabase.rpc('deny_order', { p_order_id: orderId })
+    if (error) throw new Error(rpcError(error))
+    return Boolean(data)
+  })
 }
 
 // Short-lived signed link for a private file (60 seconds).
-export async function openFile(filePath: string): Promise<string> {
-  const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(filePath, 60)
-  if (error || !data) throw new Error(error ? rpcError(error) : 'Could not open the file.')
-  return data.signedUrl
+export function openFile(filePath: string): Promise<string> {
+  return timed('signed_url', async () => {
+    const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(filePath, 60)
+    if (error || !data) throw new Error(error ? rpcError(error) : 'Could not open the file.')
+    return data.signedUrl
+  })
+}
+
+// Get signed links for many files in one storage call (no per-file loop).
+export function openFiles(paths: string[]): Promise<Map<string, string>> {
+  return timed('signed_urls', async () => {
+    const result = new Map<string, string>()
+    if (paths.length === 0) return result
+    const { data, error } = await supabase.storage.from(BUCKET).createSignedUrls(paths, 60)
+    if (error || !data) throw new Error(error ? rpcError(error) : 'Could not open the files.')
+    for (const item of data) {
+      if (item.path && item.signedUrl) result.set(item.path, item.signedUrl)
+    }
+    return result
+  })
 }
 
 // Remove the file from storage, then mark the order record.
@@ -263,15 +346,45 @@ export async function deleteOrderFile(orderId: string, filePath: string): Promis
   await supabase.rpc('mark_file_deleted', { p_order_id: orderId })
 }
 
-export async function adminCall<T>(payload: Record<string, unknown>): Promise<T> {
-  const res = await fetch(`${SUPABASE_URL}/functions/v1/admin`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', apikey: SUPABASE_KEY },
-    body: JSON.stringify(payload),
+// Delete all files of a request in one storage call and mark them in one RPC.
+export function deleteRequestFiles(requestId: string, filePaths: string[]): Promise<void> {
+  return timed('delete_request_files', async () => {
+    const paths = filePaths.filter(Boolean)
+    if (paths.length) {
+      const { error } = await supabase.storage.from(BUCKET).remove(paths)
+      if (error) return
+    }
+    await supabase.rpc('mark_request_files_deleted', { p_request_id: requestId })
   })
-  const body = await res.json().catch(() => ({}))
-  if (!res.ok) {
-    throw new Error((body as { error?: string }).error || `Request failed (${res.status})`)
-  }
-  return body as T
+}
+
+export function adminCall<T>(payload: Record<string, unknown>): Promise<T> {
+  return timed('admin', async () => {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
+    try {
+      const res = await fetch(`${SUPABASE_URL}/functions/v1/admin`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          apikey: SUPABASE_KEY,
+          'x-request-id': crypto.randomUUID(),
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      })
+      const body = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        throw new Error((body as { error?: string }).error || `Request failed (${res.status})`)
+      }
+      return body as T
+    } catch (e) {
+      if (e instanceof DOMException && e.name === 'AbortError') {
+        throw new Error('Request timed out. Please try again.')
+      }
+      throw e
+    } finally {
+      clearTimeout(timer)
+    }
+  })
 }

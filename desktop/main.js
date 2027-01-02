@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, Menu } = require('electron')
+const { app, BrowserWindow, ipcMain, Menu, safeStorage } = require('electron')
 const fs = require('node:fs')
 const path = require('node:path')
 const { OrderWorker } = require('./lib/worker')
@@ -13,6 +13,8 @@ let config = null
 let worker = null
 let timer = null
 let tickBusy = false
+let failures = 0
+let backoffUntil = 0
 
 function send(channel, data) {
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -28,7 +30,16 @@ function log(message) {
 
 function loadConfig() {
   try {
-    config = JSON.parse(fs.readFileSync(configPath, 'utf8'))
+    const raw = JSON.parse(fs.readFileSync(configPath, 'utf8'))
+    if (raw && raw.passwordEnc && safeStorage.isEncryptionAvailable()) {
+      try {
+        raw.password = safeStorage.decryptString(Buffer.from(raw.passwordEnc, 'base64'))
+      } catch {
+        raw.password = raw.password || ''
+      }
+      delete raw.passwordEnc
+    }
+    config = raw
   } catch {
     config = null
   }
@@ -51,8 +62,17 @@ function saveConfig(next) {
   if (!clean.anonKey) throw new Error('Publishable key is required.')
   if (!clean.login) throw new Error('Shop login is required.')
   if (clean.password.length < 6) throw new Error('Shop password is too short.')
+  const toSave = { ...clean }
+  if (safeStorage.isEncryptionAvailable()) {
+    try {
+      toSave.passwordEnc = safeStorage.encryptString(clean.password).toString('base64')
+      delete toSave.password
+    } catch {
+      // Keep the plain field only if encryption fails.
+    }
+  }
   fs.mkdirSync(path.dirname(configPath), { recursive: true })
-  fs.writeFileSync(configPath, JSON.stringify(clean, null, 2), { mode: 0o600 })
+  fs.writeFileSync(configPath, JSON.stringify(toSave, null, 2), { mode: 0o600 })
   config = clean
   return clean
 }
@@ -81,6 +101,7 @@ function startLoop() {
 
 async function runTick() {
   if (tickBusy || !worker || !config) return
+  if (Date.now() < backoffUntil) return
   tickBusy = true
   try {
     const results = await worker.tick()
@@ -92,9 +113,18 @@ async function runTick() {
     const token = await worker.token()
     send('orders', await rest.listOrders(config, token))
     send('status', { running: true })
+    failures = 0
+    backoffUntil = 0
   } catch (e) {
+    failures += 1
     const message = e && e.message ? e.message : String(e)
-    log(`Connection problem: ${message}`)
+    if (failures >= 5) {
+      backoffUntil = Date.now() + 15000
+      failures = 0
+      log(`Connection problem: ${message}. Pausing for 15 seconds.`)
+    } else {
+      log(`Connection problem: ${message}`)
+    }
     send('status', { running: false, error: message })
   } finally {
     tickBusy = false

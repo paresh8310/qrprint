@@ -1,5 +1,6 @@
-import { useEffect, useState, type ChangeEvent } from 'react'
+import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { PDFDocument } from 'pdf-lib'
+import { CircuitBreaker } from '../lib/breaker'
 import { BUCKET, MAX_FILE_BYTES, supabase } from '../supabase'
 import {
   createRequest,
@@ -80,6 +81,8 @@ export default function Shop({ shopId }: { shopId: string }) {
   const [statuses, setStatuses] = useState<OrderStatus[]>([])
   const [savedFiles, setSavedFiles] = useState<Array<{ name: string; pages: number }>>([])
   const [billAmount, setBillAmount] = useState(0)
+  const idemRef = useRef<string | null>(null)
+  const pollBreaker = useRef(new CircuitBreaker())
 
   useEffect(() => {
     let alive = true
@@ -120,13 +123,16 @@ export default function Shop({ shopId }: { shopId: string }) {
     if (!requestId) return
     let alive = true
     const refresh = async () => {
+      if (!pollBreaker.current.canPass()) return
       try {
         const rows = await getRequest(requestId)
+        pollBreaker.current.success()
         if (!rows) return
         const sorted = [...rows].sort((a, b) => a.file_index - b.file_index)
         if (alive) setStatuses(sorted.map((r) => r.status))
       } catch {
         // Keep the last known status if the network blips.
+        pollBreaker.current.failure()
       }
     }
     refresh()
@@ -157,7 +163,7 @@ export default function Shop({ shopId }: { shopId: string }) {
         continue
       }
       if (file.size > MAX_FILE_BYTES) {
-        setFileError(`File is too big. Maximum size is 10 MB. '${file.name}' skipped.`)
+        setFileError(`File is too big. Maximum is 10 MB. '${file.name}' skipped.`)
         continue
       }
       try {
@@ -211,6 +217,7 @@ export default function Shop({ shopId }: { shopId: string }) {
         })
       }
 
+      if (!idemRef.current) idemRef.current = crypto.randomUUID()
       const created = await createRequest({
         shopId: shop.id,
         customerName: customerName.trim(),
@@ -218,7 +225,9 @@ export default function Shop({ shopId }: { shopId: string }) {
         colorMode,
         sides,
         files: uploadedFiles,
+        idempotencyKey: idemRef.current,
       })
+      idemRef.current = null
 
       const rid = created[0]?.request_id || ''
       const rno = created[0]?.request_no || 0
@@ -265,6 +274,7 @@ export default function Shop({ shopId }: { shopId: string }) {
     setBillAmount(0)
     setError('')
     setFileError('')
+    idemRef.current = null
     setStage('form')
   }
 
@@ -272,7 +282,15 @@ export default function Shop({ shopId }: { shopId: string }) {
     return (
       <main className="page">
         <div className="wrap">
-          <p className="muted">Loading shop...</p>
+          <p className="eyebrow">Print at</p>
+          <div className="skeleton skeleton-title" />
+          <div className="skeleton skeleton-sub" />
+          <section className="card">
+            <div className="skeleton skeleton-line short" />
+            <div className="skeleton skeleton-line" />
+            <div className="skeleton skeleton-line" />
+            <div className="skeleton skeleton-line short" />
+          </section>
         </div>
       </main>
     )

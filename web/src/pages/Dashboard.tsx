@@ -6,19 +6,21 @@ import { shopLink, supabase } from '../supabase'
 import {
   approveRequest,
   claimRequestForBrowser,
-  deleteOrderFile,
+  deleteRequestFiles,
   denyRequest,
   errorText,
-  finishOrder,
+  finishRequest,
   listOrders,
   myShop,
   openFile,
+  openFiles,
   updateShopRates,
   type Order,
   type OrderStatus,
   type RequestGroup,
   type Shop,
 } from '../lib/api'
+import { CircuitBreaker } from '../lib/breaker'
 
 pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
 
@@ -146,6 +148,31 @@ async function pdfPageImages(url: string): Promise<string[]> {
   return images
 }
 
+// Convert the generated QR image to WebP when the browser supports it.
+function toWebp(dataUrl: string): Promise<string> {
+  return new Promise((resolve) => {
+    const img = new Image()
+    img.onload = () => {
+      try {
+        const canvas = document.createElement('canvas')
+        canvas.width = img.width
+        canvas.height = img.height
+        const ctx = canvas.getContext('2d')
+        if (!ctx) return resolve(dataUrl)
+        ctx.drawImage(img, 0, 0)
+        const webp = canvas.toDataURL('image/webp', 0.95)
+        resolve(webp.startsWith('data:image/webp') ? webp : dataUrl)
+      } catch {
+        resolve(dataUrl)
+      }
+    }
+    img.onerror = () => resolve(dataUrl)
+    img.src = dataUrl
+  })
+}
+
+const PAGE_SIZE = 10
+
 function wait(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
@@ -164,7 +191,34 @@ export default function Dashboard() {
   const [rateError, setRateError] = useState('')
   const pendingPrintRef = useRef<{ requestId: string; files: Order[] } | null>(null)
 
+  const [query, setQuery] = useState('')
+  const [debouncedQuery, setDebouncedQuery] = useState('')
+  const [page, setPage] = useState(1)
+  const listBreaker = useRef(new CircuitBreaker())
+
   const groups = useMemo(() => groupOrders(orders), [orders])
+
+  // Wait 300 ms after the last key press before filtering.
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedQuery(query.trim().toLowerCase()), 300)
+    return () => window.clearTimeout(timer)
+  }, [query])
+
+  useEffect(() => {
+    setPage(1)
+  }, [debouncedQuery])
+
+  const filteredGroups = useMemo(() => {
+    if (!debouncedQuery) return groups
+    return groups.filter((g) => {
+      if (String(g.request_no).includes(debouncedQuery)) return true
+      if (g.customer_name.toLowerCase().includes(debouncedQuery)) return true
+      return g.files.some((f) => f.file_name.toLowerCase().includes(debouncedQuery))
+    })
+  }, [groups, debouncedQuery])
+  const pageCount = Math.max(1, Math.ceil(filteredGroups.length / PAGE_SIZE))
+  const safePage = Math.min(page, pageCount)
+  const pagedGroups = filteredGroups.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE)
 
   const today = useMemo(() => {
     const now = new Date()
@@ -202,9 +256,10 @@ export default function Dashboard() {
           return
         }
         const dataUrl = await QRCode.toDataURL(shopLink(s.id), { width: 720, margin: 2 })
+        const webp = await toWebp(dataUrl)
         if (!alive) return
         setShop(s)
-        setQr(dataUrl)
+        setQr(webp)
         setRateBw(String(s.rate_bw ?? 2))
         setRateColor(String(s.rate_color ?? 5))
         setOrders(await listOrders(s.id))
@@ -224,11 +279,14 @@ export default function Dashboard() {
     if (!shop) return
     let alive = true
     const timer = window.setInterval(async () => {
+      if (!listBreaker.current.canPass()) return
       try {
         const list = await listOrders(shop.id)
         if (alive) setOrders(list)
+        listBreaker.current.success()
       } catch {
         // Keep the last list if the network blips.
+        listBreaker.current.failure()
       }
     }, 3000)
     return () => {
@@ -245,13 +303,11 @@ export default function Dashboard() {
       const pending = pendingPrintRef.current
       if (!pending || pending.requestId !== data.requestId) return
       pendingPrintRef.current = null
-      for (const f of pending.files) {
-        try {
-          await finishOrder(f.id, 'printed')
-          await deleteOrderFile(f.id, f.file_path)
-        } catch {
-          // The file stays for cleanup if this fails.
-        }
+      try {
+        await finishRequest(pending.requestId, 'printed')
+        await deleteRequestFiles(pending.requestId, pending.files.map((f) => f.file_path))
+      } catch {
+        // The files stay for cleanup if this fails.
       }
       if (shop) {
         try {
@@ -295,6 +351,14 @@ export default function Dashboard() {
     setError('')
     setNotice('')
     setBusyId(g.request_id)
+    const before = orders
+    setOrders((prev) =>
+      prev.map((o) =>
+        o.request_id === g.request_id && o.status === 'waiting'
+          ? { ...o, status: 'printing' as OrderStatus }
+          : o,
+      ),
+    )
 
     // Open the print window now (inside the click) so the browser does not block it.
     const printWin = window.open('', '_blank')
@@ -329,6 +393,7 @@ export default function Dashboard() {
       setNotice(`Request #${g.request_no} approved. Confirm the print in the print dialog.`)
     } catch (err) {
       if (printWin && !printWin.closed) printWin.close()
+      setOrders(before)
       setError(errorText(err))
     } finally {
       setBusyId('')
@@ -338,13 +403,9 @@ export default function Dashboard() {
   async function writePrintView(win: Window, g: RequestGroup) {
     const files = [...g.files].sort((a, b) => (a.file_index || 1) - (b.file_index || 1))
     const views: string[] = []
+    const urls = await openFiles(files.map((f) => f.file_path)).catch(() => new Map<string, string>())
     for (const f of files) {
-      let url = ''
-      try {
-        url = await openFile(f.file_path)
-      } catch {
-        url = ''
-      }
+      const url = urls.get(f.file_path) || ''
       if (!url) {
         views.push('<section class="file"><p>File not available. It may have been deleted.</p></section>')
         continue
@@ -359,7 +420,7 @@ export default function Dashboard() {
           views.push('<section class="file"><p>Could not load this PDF. Close this window and approve again.</p></section>')
         }
       } else {
-        views.push(`<section class="file"><img src="${escapeHtml(url)}" alt=""></section>`)
+        views.push(`<section class="file"><img src="${escapeHtml(url)}" alt="" loading="lazy" decoding="async"></section>`)
       }
     }
 
@@ -392,15 +453,22 @@ export default function Dashboard() {
     setError('')
     setNotice('')
     setBusyId(g.request_id)
+    const before = orders
+    setOrders((prev) =>
+      prev.map((o) =>
+        o.request_id === g.request_id && o.status === 'waiting'
+          ? { ...o, status: 'denied' as OrderStatus }
+          : o,
+      ),
+    )
     try {
       const ok = await denyRequest(g.request_id)
       if (!ok) throw new Error('This request changed. Refresh and try again.')
-      for (const f of g.files) {
-        await deleteOrderFile(f.id, f.file_path)
-      }
+      await deleteRequestFiles(g.request_id, g.files.map((f) => f.file_path))
       setNotice(`Request #${g.request_no} denied and the files were removed.`)
       await refresh()
     } catch (err) {
+      setOrders(before)
       setError(errorText(err))
     } finally {
       setBusyId('')
@@ -449,7 +517,18 @@ export default function Dashboard() {
     return (
       <main className="page">
         <div className="wrap">
-          <p className="muted">Loading...</p>
+          <p className="eyebrow">Shop dashboard</p>
+          <div className="skeleton skeleton-title" />
+          <div className="skeleton skeleton-sub" />
+          <section className="card">
+            <div className="skeleton skeleton-qr" />
+            <div className="skeleton skeleton-line" />
+            <div className="skeleton skeleton-line short" />
+          </section>
+          <section className="card">
+            <div className="skeleton skeleton-line" />
+            <div className="skeleton skeleton-line short" />
+          </section>
         </div>
       </main>
     )
@@ -469,7 +548,8 @@ export default function Dashboard() {
   }
 
   const link = shopLink(shop.id)
-  const downloadName = `${shop.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-qr.png`
+  const qrExt = qr.startsWith('data:image/webp') ? 'webp' : 'png'
+  const downloadName = `${shop.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-qr.${qrExt}`
 
   return (
     <main className="page">
@@ -540,7 +620,17 @@ export default function Dashboard() {
         <section className="card poster">
           <h2>Counter QR code</h2>
           <p className="muted">This QR is permanent. It keeps working when orders change.</p>
-          {qr && <img className="qr" src={qr} alt={`QR code for ${shop.name}`} />}
+          {qr && (
+            <img
+              className="qr"
+              src={qr}
+              alt={`QR code for ${shop.name}`}
+              width={720}
+              height={720}
+              loading="lazy"
+              decoding="async"
+            />
+          )}
           <p className="small muted link-text">{link}</p>
           <div className="row">
             <a className="btn secondary" href={qr} download={downloadName}>
@@ -555,11 +645,24 @@ export default function Dashboard() {
         <section className="card">
           <h2>Requests</h2>
           <p className="muted small">Refreshes by itself every 3 seconds.</p>
+          <div className="field" style={{ marginBottom: 10 }}>
+            <label htmlFor="request-search">Search requests</label>
+            <input
+              id="request-search"
+              type="search"
+              className="search-input"
+              placeholder="Request no, customer or file name"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </div>
           {groups.length === 0 ? (
             <p className="muted">No requests yet. Share your QR code with customers.</p>
+          ) : filteredGroups.length === 0 ? (
+            <p className="muted">No requests match your search.</p>
           ) : (
             <ul className="order-list">
-              {groups.map((g) => {
+              {pagedGroups.map((g) => {
                 const status = groupStatus(g)
                 const busy = busyId === g.request_id
                 const hasWaiting = g.files.some((f) => f.status === 'waiting')
@@ -641,6 +744,29 @@ export default function Dashboard() {
                 )
               })}
             </ul>
+          )}
+          {filteredGroups.length > 0 && pageCount > 1 && (
+            <div className="pager">
+              <button
+                className="btn secondary small-btn"
+                type="button"
+                disabled={safePage <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+              >
+                Previous
+              </button>
+              <span className="small muted">
+                Page {safePage} of {pageCount}
+              </span>
+              <button
+                className="btn secondary small-btn"
+                type="button"
+                disabled={safePage >= pageCount}
+                onClick={() => setPage((p) => Math.min(pageCount, p + 1))}
+              >
+                Next
+              </button>
+            </div>
           )}
         </section>
 

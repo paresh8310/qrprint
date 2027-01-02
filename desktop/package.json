@@ -8,7 +8,8 @@
     "start": "electron .",
     "dist": "electron-builder --win portable",
     "mac-dist": "electron-builder --mac dmg",
-    "test:dry": "node scripts/dry-run.js"
+    "test:dry": "node scripts/dry-run.js",
+    "test:integration": "node --test scripts/integration.test.js"
   },
   "devDependencies": {
     "electron": "^40.0.0",

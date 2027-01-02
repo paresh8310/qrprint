@@ -6,14 +6,33 @@ import { createClient } from 'npm:@supabase/supabase-js@2'
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-request-id',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 }
 
-function json(body: unknown, status = 200) {
+// Simple per-instance rate limit. Supabase may run several instances, so this
+// is a first guard, not a hard global limit.
+const hits = new Map<string, number[]>()
+function rateLimited(ip: string, max: number, windowMs = 60000): boolean {
+  const now = Date.now()
+  const list = (hits.get(ip) || []).filter((t) => now - t < windowMs)
+  if (list.length >= max) {
+    hits.set(ip, list)
+    return true
+  }
+  list.push(now)
+  hits.set(ip, list)
+  return false
+}
+
+function logEvent(level: string, event: string, requestId: string, fields: Record<string, unknown> = {}) {
+  console.log(JSON.stringify({ ts: new Date().toISOString(), level, event, requestId, ...fields }))
+}
+
+function json(body: unknown, status = 200, requestId = '') {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { ...cors, 'Content-Type': 'application/json' },
+    headers: { ...cors, 'Content-Type': 'application/json', 'x-request-id': requestId },
   })
 }
 
@@ -31,7 +50,17 @@ function toEmail(login: string) {
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors })
+  const requestId = req.headers.get('x-request-id') || crypto.randomUUID()
+  const started = Date.now()
+  const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown'
   try {
+    if (rateLimited(ip, 30)) {
+      logEvent('warn', 'rate_limited', requestId, { ip })
+      return new Response(JSON.stringify({ error: 'Too many requests. Please wait a minute.' }), {
+        status: 429,
+        headers: { ...cors, 'Content-Type': 'application/json', 'x-request-id': requestId, 'Retry-After': '60' },
+      })
+    }
     const body = await req.json()
     const adminUser = Deno.env.get('ADMIN_USERNAME') ?? ''
     const adminPass = Deno.env.get('ADMIN_PASSWORD') ?? ''
@@ -41,7 +70,8 @@ Deno.serve(async (req) => {
       !safeEqual(String(body.username ?? ''), adminUser) ||
       !safeEqual(String(body.password ?? ''), adminPass)
     ) {
-      return json({ error: 'Wrong admin username or password.' }, 401)
+      logEvent('warn', 'admin_login_failed', requestId, { ip })
+      return json({ error: 'Wrong admin username or password.' }, 401, requestId)
     }
 
     const admin = createClient(
@@ -57,8 +87,8 @@ Deno.serve(async (req) => {
         .from('shops')
         .select('*')
         .order('created_at', { ascending: false })
-      if (error) return json({ error: error.message }, 400)
-      return json({ shops: data })
+      if (error) return json({ error: error.message }, 400, requestId)
+      return json({ shops: data }, 200, requestId)
     }
 
     if (action === 'create') {
@@ -68,16 +98,16 @@ Deno.serve(async (req) => {
       const login = String(body.login ?? '').trim().toLowerCase()
       const shopPassword = String(body.new_password ?? '')
       if (name.length < 1 || name.length > 80) {
-        return json({ error: 'Enter a shop name (1 to 80 characters).' }, 400)
+        return json({ error: 'Enter a shop name (1 to 80 characters).' }, 400, requestId)
       }
       if (address.length > 200 || city.length > 80) {
-        return json({ error: 'Address or city is too long.' }, 400)
+        return json({ error: 'Address or city is too long.' }, 400, requestId)
       }
       if (!/^[a-z0-9._-]+(@[a-z0-9.-]+\.[a-z]{2,})?$/.test(login)) {
-        return json({ error: 'Login must be a username (letters, numbers, . _ -) or an email.' }, 400)
+        return json({ error: 'Login must be a username (letters, numbers, . _ -) or an email.' }, 400, requestId)
       }
       if (shopPassword.length < 6) {
-        return json({ error: 'Password must be at least 6 characters.' }, 400)
+        return json({ error: 'Password must be at least 6 characters.' }, 400, requestId)
       }
       const { data: created, error: userError } = await admin.auth.admin.createUser({
         email: toEmail(login),
@@ -88,7 +118,7 @@ Deno.serve(async (req) => {
         const message = /already|registered|exists/i.test(userError.message)
           ? 'This login already exists. Use another login.'
           : userError.message
-        return json({ error: message }, 400)
+        return json({ error: message }, 400, requestId)
       }
       const { data: shop, error: shopError } = await admin
         .from('shops')
@@ -97,9 +127,10 @@ Deno.serve(async (req) => {
         .single()
       if (shopError) {
         await admin.auth.admin.deleteUser(created.user.id)
-        return json({ error: shopError.message }, 400)
+        return json({ error: shopError.message }, 400, requestId)
       }
-      return json({ shop })
+      logEvent('info', 'shop_created', requestId, { shop_id: shop.id })
+      return json({ shop }, 200, requestId)
     }
 
     const shopId = String(body.shop_id ?? '')
@@ -108,29 +139,31 @@ Deno.serve(async (req) => {
       .select('id, owner_id')
       .eq('id', shopId)
       .maybeSingle()
-    if (!shop) return json({ error: 'Shop not found.' }, 404)
+    if (!shop) return json({ error: 'Shop not found.' }, 404, requestId)
 
     if (action === 'reset_password') {
       const newPassword = String(body.new_password ?? '')
       if (newPassword.length < 6) {
-        return json({ error: 'Password must be at least 6 characters.' }, 400)
+        return json({ error: 'Password must be at least 6 characters.' }, 400, requestId)
       }
       const { error } = await admin.auth.admin.updateUserById(shop.owner_id, {
         password: newPassword,
       })
-      if (error) return json({ error: error.message }, 400)
-      return json({ ok: true })
+      if (error) return json({ error: error.message }, 400, requestId)
+      logEvent('info', 'shop_password_reset', requestId, { shop_id: shop.id })
+      return json({ ok: true }, 200, requestId)
     }
 
     if (action === 'set_active') {
       const active = Boolean(body.active)
       const { error: updateError } = await admin.from('shops').update({ active }).eq('id', shop.id)
-      if (updateError) return json({ error: updateError.message }, 400)
+      if (updateError) return json({ error: updateError.message }, 400, requestId)
       const { error: banError } = await admin.auth.admin.updateUserById(shop.owner_id, {
         ban_duration: active ? 'none' : '876000h',
       })
-      if (banError) return json({ error: banError.message }, 400)
-      return json({ ok: true })
+      if (banError) return json({ error: banError.message }, 400, requestId)
+      logEvent('info', 'shop_active_changed', requestId, { shop_id: shop.id, active })
+      return json({ ok: true }, 200, requestId)
     }
 
     if (action === 'delete') {
@@ -138,14 +171,16 @@ Deno.serve(async (req) => {
       const paths = (orders ?? []).map((o) => o.file_path).filter(Boolean)
       if (paths.length) await admin.storage.from('print-files').remove(paths)
       const { error: deleteError } = await admin.from('shops').delete().eq('id', shop.id)
-      if (deleteError) return json({ error: deleteError.message }, 400)
+      if (deleteError) return json({ error: deleteError.message }, 400, requestId)
       const { error: userError } = await admin.auth.admin.deleteUser(shop.owner_id)
-      if (userError) return json({ error: userError.message }, 400)
-      return json({ ok: true })
+      if (userError) return json({ error: userError.message }, 400, requestId)
+      logEvent('info', 'shop_deleted', requestId, { shop_id: shop.id })
+      return json({ ok: true }, 200, requestId)
     }
 
-    return json({ error: 'Unknown action.' }, 400)
+    return json({ error: 'Unknown action.' }, 400, requestId)
   } catch (e) {
-    return json({ error: e instanceof Error ? e.message : String(e) }, 500)
+    logEvent('error', 'admin_error', requestId, { message: e instanceof Error ? e.message : String(e), ms: Date.now() - started })
+    return json({ error: e instanceof Error ? e.message : String(e) }, 500, requestId)
   }
 })
