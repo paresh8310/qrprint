@@ -167,9 +167,28 @@ Deno.serve(async (req) => {
     }
 
     if (action === 'delete') {
-      const { data: orders } = await admin.from('orders').select('file_path').eq('shop_id', shop.id)
-      const paths = (orders ?? []).map((o) => o.file_path).filter(Boolean)
-      if (paths.length) await admin.storage.from('print-files').remove(paths)
+      // Read all file paths in pages so large shops do not stop at the row cap.
+      const paths: string[] = []
+      const pageSize = 1000
+      for (let from = 0; ; from += pageSize) {
+        const { data: orders, error: ordersError } = await admin
+          .from('orders')
+          .select('file_path')
+          .eq('shop_id', shop.id)
+          .order('order_no', { ascending: true })
+          .range(from, from + pageSize - 1)
+        if (ordersError) return json({ error: ordersError.message }, 400, requestId)
+        if (!orders || orders.length === 0) break
+        for (const o of orders) if (o.file_path) paths.push(o.file_path)
+        if (orders.length < pageSize) break
+      }
+      for (let i = 0; i < paths.length; i += 100) {
+        const { error: removeError } = await admin.storage.from('print-files').remove(paths.slice(i, i + 100))
+        if (removeError) {
+          logEvent('error', 'shop_files_remove_failed', requestId, { shop_id: shop.id, message: removeError.message })
+          return json({ error: 'Could not delete shop files. Try again.' }, 500, requestId)
+        }
+      }
       const { error: deleteError } = await admin.from('shops').delete().eq('id', shop.id)
       if (deleteError) return json({ error: deleteError.message }, 400, requestId)
       const { error: userError } = await admin.auth.admin.deleteUser(shop.owner_id)

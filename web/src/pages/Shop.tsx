@@ -19,6 +19,7 @@ const MIME_BY_EXT: Record<string, string> = {
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const MAX_FILES = 20
 
 type Stage = 'form' | 'sending' | 'sent'
 
@@ -123,7 +124,7 @@ export default function Shop({ shopId }: { shopId: string }) {
     if (!requestId) return
     let alive = true
     const refresh = async () => {
-      if (!pollBreaker.current.canPass()) return
+      if (document.hidden || !pollBreaker.current.canPass()) return
       try {
         const rows = await getRequest(requestId)
         pollBreaker.current.success()
@@ -135,11 +136,16 @@ export default function Shop({ shopId }: { shopId: string }) {
         pollBreaker.current.failure()
       }
     }
+    const onVisibility = () => {
+      if (!document.hidden) refresh()
+    }
     refresh()
     const timer = window.setInterval(refresh, 3000)
+    document.addEventListener('visibilitychange', onVisibility)
     return () => {
       alive = false
       window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
     }
   }, [requestId])
 
@@ -187,12 +193,22 @@ export default function Shop({ shopId }: { shopId: string }) {
 
     if (validFiles.length === 0) return
 
+    // Keep the request small so upload and print stay fast and safe.
+    const remaining = Math.max(0, MAX_FILES - files.length)
+    const acceptedFiles = validFiles.slice(0, remaining)
+    const acceptedMimes = validMimes.slice(0, remaining)
+    const acceptedPages = validPages.slice(0, remaining)
+    if (acceptedFiles.length < validFiles.length) {
+      setFileError(`Maximum ${MAX_FILES} files per request. Extra files skipped.`)
+    }
+    if (acceptedFiles.length === 0) return
+
     // Append new files to existing list (allow adding more files before sending)
-    setFiles((prev) => [...prev, ...validFiles])
-    setFileMimes((prev) => [...prev, ...validMimes])
-    setFilePages((prev) => [...prev, ...validPages])
-    setTotalPages((prev) => prev + validPages.reduce((a, b) => a + b, 0))
-    setSavedFiles((prev) => [...prev, ...validFiles.map((f, i) => ({ name: f.name, pages: validPages[i] }))])
+    setFiles((prev) => [...prev, ...acceptedFiles])
+    setFileMimes((prev) => [...prev, ...acceptedMimes])
+    setFilePages((prev) => [...prev, ...acceptedPages])
+    setTotalPages((prev) => prev + acceptedPages.reduce((a, b) => a + b, 0))
+    setSavedFiles((prev) => [...prev, ...acceptedFiles.map((f, i) => ({ name: f.name, pages: acceptedPages[i] }))])
   }
 
   async function submit() {
@@ -201,20 +217,28 @@ export default function Shop({ shopId }: { shopId: string }) {
     setStage('sending')
     try {
       const uploadedFiles: Array<{ filePath: string; fileName: string; mimeType: string; pages: number }> = []
-      for (let i = 0; i < files.length; i++) {
-        const file = files[i]
-        const ext = extOf(file.name) === 'jpeg' ? 'jpg' : extOf(file.name)
-        const path = `${shop.id}/${crypto.randomUUID()}.${ext}`
-        const { error: uploadError } = await supabase.storage
-          .from(BUCKET)
-          .upload(path, file, { contentType: fileMimes[i], upsert: false })
-        if (uploadError) throw new Error(`Upload failed: ${uploadError.message}`)
-        uploadedFiles.push({
-          filePath: path,
-          fileName: file.name.slice(0, 200),
-          mimeType: fileMimes[i],
-          pages: filePages[i],
-        })
+      try {
+        for (let i = 0; i < files.length; i++) {
+          const file = files[i]
+          const ext = extOf(file.name) === 'jpeg' ? 'jpg' : extOf(file.name)
+          const path = `${shop.id}/${crypto.randomUUID()}.${ext}`
+          const { error: uploadError } = await supabase.storage
+            .from(BUCKET)
+            .upload(path, file, { contentType: fileMimes[i], upsert: false })
+          if (uploadError) throw new Error(`Upload failed: ${uploadError.message}`)
+          uploadedFiles.push({
+            filePath: path,
+            fileName: file.name.slice(0, 200),
+            mimeType: fileMimes[i],
+            pages: filePages[i],
+          })
+        }
+      } catch (uploadErr) {
+        // No order exists yet. Remove the files uploaded so far.
+        if (uploadedFiles.length) {
+          await supabase.storage.from(BUCKET).remove(uploadedFiles.map((f) => f.filePath)).catch(() => {})
+        }
+        throw uploadErr
       }
 
       if (!idemRef.current) idemRef.current = crypto.randomUUID()
@@ -456,7 +480,7 @@ export default function Shop({ shopId }: { shopId: string }) {
                   </span>
                 </>
               ) : (
-                <span>Tap here to choose PDF, JPG or PNG files (up to 10 MB each)</span>
+                <span>Tap here to choose PDF, JPG or PNG files (up to 20 files, 10 MB each)</span>
               )}
               <input
                 id="file"

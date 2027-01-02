@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import QRCode from 'qrcode'
 import * as pdfjs from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
@@ -10,7 +10,7 @@ import {
   denyRequest,
   errorText,
   finishRequest,
-  listOrders,
+  getDashboard,
   myShop,
   openFile,
   openFiles,
@@ -19,6 +19,7 @@ import {
   type OrderStatus,
   type RequestGroup,
   type Shop,
+  type TodayStats,
 } from '../lib/api'
 import { CircuitBreaker } from '../lib/breaker'
 
@@ -177,6 +178,12 @@ function wait(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
+function localDayStart(): string {
+  const d = new Date()
+  d.setHours(0, 0, 0, 0)
+  return d.toISOString()
+}
+
 export default function Dashboard() {
   const [shop, setShop] = useState<Shop | null>(null)
   const [orders, setOrders] = useState<Order[]>([])
@@ -194,11 +201,15 @@ export default function Dashboard() {
   const [query, setQuery] = useState('')
   const [debouncedQuery, setDebouncedQuery] = useState('')
   const [page, setPage] = useState(1)
+  const [totalRequests, setTotalRequests] = useState(0)
+  const [today, setToday] = useState<TodayStats>({ requests: 0, pages: 0, bill: 0 })
+  const [listLoading, setListLoading] = useState(true)
   const listBreaker = useRef(new CircuitBreaker())
+  const fetchSeq = useRef(0)
 
   const groups = useMemo(() => groupOrders(orders), [orders])
 
-  // Wait 300 ms after the last key press before filtering.
+  // Wait 300 ms after the last key press before searching.
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedQuery(query.trim().toLowerCase()), 300)
     return () => window.clearTimeout(timer)
@@ -208,36 +219,46 @@ export default function Dashboard() {
     setPage(1)
   }, [debouncedQuery])
 
-  const filteredGroups = useMemo(() => {
-    if (!debouncedQuery) return groups
-    return groups.filter((g) => {
-      if (String(g.request_no).includes(debouncedQuery)) return true
-      if (g.customer_name.toLowerCase().includes(debouncedQuery)) return true
-      return g.files.some((f) => f.file_name.toLowerCase().includes(debouncedQuery))
-    })
-  }, [groups, debouncedQuery])
-  const pageCount = Math.max(1, Math.ceil(filteredGroups.length / PAGE_SIZE))
-  const safePage = Math.min(page, pageCount)
-  const pagedGroups = filteredGroups.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE)
-
-  const today = useMemo(() => {
-    const now = new Date()
-    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
-    let requests = 0
-    let pages = 0
-    let bill = 0
-    for (const g of groups) {
-      if (new Date(g.created_at).getTime() < start) continue
-      requests += 1
-      for (const f of g.files) {
-        if (f.status === 'printing' || f.status === 'printed') {
-          pages += f.pages
-          bill += orderBill(f)
-        }
+  const loadPage = useCallback(async (opts?: { silent?: boolean }) => {
+    if (!shop) return
+    const seq = ++fetchSeq.current
+    const silent = Boolean(opts?.silent)
+    if (!silent) setListLoading(true)
+    try {
+      const data = await getDashboard({
+        shopId: shop.id,
+        search: debouncedQuery,
+        limit: PAGE_SIZE,
+        offset: (page - 1) * PAGE_SIZE,
+        dayStart: localDayStart(),
+      })
+      if (seq !== fetchSeq.current) return
+      const pages = Math.max(1, Math.ceil(data.total / PAGE_SIZE))
+      if (page > pages) {
+        setPage(pages)
+        return
       }
+      setOrders(data.orders)
+      setTotalRequests(data.total)
+      setToday(data.today)
+      listBreaker.current.success()
+    } catch (err) {
+      if (seq === fetchSeq.current) {
+        if (!silent) setError(errorText(err))
+        listBreaker.current.failure()
+      }
+    } finally {
+      if (seq === fetchSeq.current && !silent) setListLoading(false)
     }
-    return { requests, pages, bill }
-  }, [groups])
+  }, [shop, debouncedQuery, page])
+
+  useEffect(() => {
+    loadPage()
+  }, [loadPage])
+
+  const pageCount = Math.max(1, Math.ceil(totalRequests / PAGE_SIZE))
+  const safePage = Math.min(page, pageCount)
+  const pagedGroups = groups
 
   useEffect(() => {
     let alive = true
@@ -262,7 +283,6 @@ export default function Dashboard() {
         setQr(webp)
         setRateBw(String(s.rate_bw ?? 2))
         setRateColor(String(s.rate_color ?? 5))
-        setOrders(await listOrders(s.id))
       } catch (err) {
         if (alive) setError(errorText(err))
       } finally {
@@ -277,23 +297,19 @@ export default function Dashboard() {
 
   useEffect(() => {
     if (!shop) return
-    let alive = true
-    const timer = window.setInterval(async () => {
-      if (!listBreaker.current.canPass()) return
-      try {
-        const list = await listOrders(shop.id)
-        if (alive) setOrders(list)
-        listBreaker.current.success()
-      } catch {
-        // Keep the last list if the network blips.
-        listBreaker.current.failure()
-      }
+    const timer = window.setInterval(() => {
+      if (document.hidden || !listBreaker.current.canPass()) return
+      loadPage({ silent: true })
     }, 3000)
-    return () => {
-      alive = false
-      window.clearInterval(timer)
+    const onVisibility = () => {
+      if (!document.hidden) loadPage({ silent: true })
     }
-  }, [shop])
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [shop, loadPage])
 
   // The print window sends a message after the print dialog closes.
   useEffect(() => {
@@ -309,21 +325,15 @@ export default function Dashboard() {
       } catch {
         // The files stay for cleanup if this fails.
       }
-      if (shop) {
-        try {
-          setOrders(await listOrders(shop.id))
-        } catch {
-          // ignore
-        }
-      }
+      await loadPage({ silent: true })
       setNotice('Request printed and files removed.')
     }
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
-  }, [shop])
+  }, [loadPage])
 
   async function refresh() {
-    if (shop) setOrders(await listOrders(shop.id))
+    await loadPage({ silent: true })
   }
 
   async function onSaveRates() {
@@ -656,10 +666,15 @@ export default function Dashboard() {
               onChange={(e) => setQuery(e.target.value)}
             />
           </div>
-          {groups.length === 0 ? (
-            <p className="muted">No requests yet. Share your QR code with customers.</p>
-          ) : filteredGroups.length === 0 ? (
-            <p className="muted">No requests match your search.</p>
+          {listLoading && groups.length === 0 ? (
+            <>
+              <div className="skeleton skeleton-line" />
+              <div className="skeleton skeleton-line short" />
+            </>
+          ) : groups.length === 0 ? (
+            <p className="muted">
+              {debouncedQuery ? 'No requests match your search.' : 'No requests yet. Share your QR code with customers.'}
+            </p>
           ) : (
             <ul className="order-list">
               {pagedGroups.map((g) => {
@@ -745,7 +760,7 @@ export default function Dashboard() {
               })}
             </ul>
           )}
-          {filteredGroups.length > 0 && pageCount > 1 && (
+          {pageCount > 1 && (
             <div className="pager">
               <button
                 className="btn secondary small-btn"

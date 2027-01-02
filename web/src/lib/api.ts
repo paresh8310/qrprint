@@ -65,6 +65,18 @@ export type CreatedOrder = {
   created_at: string
 }
 
+export type TodayStats = {
+  requests: number
+  pages: number
+  bill: number
+}
+
+export type DashboardData = {
+  orders: Order[]
+  total: number
+  today: TodayStats
+}
+
 const REQUEST_TIMEOUT_MS = 15000
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
@@ -287,6 +299,36 @@ export function updateShopRates(rate_bw: number, rate_color: number): Promise<{ 
   })
 }
 
+// Dashboard page in one RPC call: one page of requests, total count and today stats.
+export function getDashboard(input: {
+  shopId: string
+  search: string
+  limit: number
+  offset: number
+  dayStart: string
+}): Promise<DashboardData> {
+  return timed('shop_dashboard', async () => {
+    const { data, error } = await supabase.rpc('shop_dashboard', {
+      p_shop_id: input.shopId,
+      p_search: input.search || null,
+      p_limit: input.limit,
+      p_offset: input.offset,
+      p_day_start: input.dayStart,
+    })
+    if (error) throw new Error(rpcError(error))
+    const raw = (data ?? {}) as Partial<DashboardData>
+    return {
+      orders: Array.isArray(raw.orders) ? raw.orders : [],
+      total: Number(raw.total) || 0,
+      today: {
+        requests: Number(raw.today?.requests) || 0,
+        pages: Number(raw.today?.pages) || 0,
+        bill: Number(raw.today?.bill) || 0,
+      },
+    }
+  })
+}
+
 export function listOrders(shopId: string): Promise<Order[]> {
   return timed('list_orders', async () => {
     const { data, error } = await supabase
@@ -368,6 +410,8 @@ export function adminCall<T>(payload: Record<string, unknown>): Promise<T> {
         headers: {
           'Content-Type': 'application/json',
           apikey: SUPABASE_KEY,
+          Authorization: `Bearer ${SUPABASE_KEY}`,
+          'x-request-id': crypto.randomUUID(),
         },
         body: JSON.stringify(payload),
         signal: controller.signal,
