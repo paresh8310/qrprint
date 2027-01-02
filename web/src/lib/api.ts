@@ -1,7 +1,22 @@
 import { BUCKET, SUPABASE_KEY, SUPABASE_URL, supabase } from '../supabase'
 import { recordTiming } from './metrics'
 
-export type ShopPublic = { id: string; name: string; active: boolean; rate_bw: number; rate_color: number }
+export type ShopPublic = {
+  id: string
+  name: string
+  active: boolean
+  rate_bw: number
+  rate_color: number
+  collect_payment: boolean
+  upi_id: string | null
+  upi_owner_name: string | null
+  upi_qr_path: string | null
+  upi_amount_editable: boolean
+  is_open: boolean
+  open_time: string | null
+  close_time: string | null
+  closed_message: string | null
+}
 
 export type Shop = {
   id: string
@@ -14,6 +29,15 @@ export type Shop = {
   created_at: string
   rate_bw: number
   rate_color: number
+  collect_payment: boolean
+  upi_id: string | null
+  upi_owner_name: string | null
+  upi_qr_path: string | null
+  upi_amount_editable: boolean
+  is_open: boolean
+  open_time: string | null
+  close_time: string | null
+  closed_message: string | null
 }
 
 export type OrderStatus = 'waiting' | 'printing' | 'printed' | 'denied' | 'failed' | 'expired'
@@ -51,6 +75,8 @@ export type Order = {
   card_front_path: string | null
   card_back_path: string | null
   card_crops: { front: { x: number; y: number; w: number; h: number; rotate: number; angle: number }; back: { x: number; y: number; w: number; h: number; rotate: number; angle: number } } | null
+  paid: boolean
+  paid_at: string | null
 }
 
 export type RequestGroup = {
@@ -292,6 +318,8 @@ export function getRequest(requestId: string): Promise<Array<{
   order_id: string
   bill_amount: number | null
   rate_used: number | null
+  paid: boolean
+  paid_at: string | null
 }> | null> {
   return timed('get_request', async () => {
     const { data, error } = await supabase.rpc('get_request', { p_request_id: requestId })
@@ -316,6 +344,8 @@ export function getRequest(requestId: string): Promise<Array<{
       order_id: string
       bill_amount: number | null
       rate_used: number | null
+      paid: boolean
+      paid_at: string | null
     }>
     return rows.length ? rows : null
   })
@@ -368,6 +398,52 @@ export function updateShopRates(rate_bw: number, rate_color: number): Promise<{ 
     const { data, error } = await supabase.rpc('update_shop_rates', { p_rate_bw: rate_bw, p_rate_color: rate_color })
     if (error) throw new Error(rpcError(error))
     return { ok: Boolean(data), error: undefined }
+  })
+}
+
+export function updateShopPaymentSettings(input: {
+  collectPayment: boolean
+  upiId: string | null
+  upiOwnerName: string | null
+  upiQrPath: string | null
+  upiAmountEditable: boolean
+}): Promise<boolean> {
+  return timed('update_shop_payment_settings', async () => {
+    const { data, error } = await supabase.rpc('update_shop_payment_settings', {
+      p_collect_payment: input.collectPayment,
+      p_upi_id: input.upiId,
+      p_upi_owner_name: input.upiOwnerName,
+      p_upi_qr_path: input.upiQrPath,
+      p_upi_amount_editable: input.upiAmountEditable,
+    })
+    if (error) throw new Error(rpcError(error))
+    return Boolean(data)
+  })
+}
+
+export function updateShopHours(input: {
+  isOpen: boolean
+  openTime: string | null
+  closeTime: string | null
+  closedMessage: string | null
+}): Promise<boolean> {
+  return timed('update_shop_hours', async () => {
+    const { data, error } = await supabase.rpc('update_shop_hours', {
+      p_is_open: input.isOpen,
+      p_open_time: input.openTime,
+      p_close_time: input.closeTime,
+      p_closed_message: input.closedMessage,
+    })
+    if (error) throw new Error(rpcError(error))
+    return Boolean(data)
+  })
+}
+
+export function setPaymentStatus(requestId: string, paid: boolean): Promise<boolean> {
+  return timed('set_payment_status', async () => {
+    const { data, error } = await supabase.rpc('set_payment_status', { p_request_id: requestId, p_paid: paid })
+    if (error) throw new Error(rpcError(error))
+    return Boolean(data)
   })
 }
 
