@@ -12,6 +12,7 @@ import {
 import { parsePageRange, type CardCrops, type ImageEdits } from '../lib/imaging'
 import ImageEditor from '../components/ImageEditor'
 import CardEditor from '../components/CardEditor'
+import { IconUpload, IconCheck, IconPrinter, IconCheck as IconReady } from '../components/Icons'
 
 const MIME_BY_EXT: Record<string, string> = {
   pdf: 'application/pdf',
@@ -645,10 +646,10 @@ export default function Shop({ shopId }: { shopId: string }) {
             </div>
             <div className="status-steps">
               {[
-                { key: 'uploaded', label: 'Uploaded' },
-                { key: 'approved', label: 'Approved' },
-                { key: 'printing', label: 'Printing' },
-                { key: 'ready', label: 'Ready' },
+                { key: 'uploaded', label: 'Uploaded', Icon: IconUpload },
+                { key: 'approved', label: 'Approved', Icon: IconCheck },
+                { key: 'printing', label: 'Printing', Icon: IconPrinter },
+                { key: 'ready', label: 'Ready', Icon: IconReady },
               ].map((s, i) => {
                 const stepIndex =
                   overall === 'waiting' ? 0 :
@@ -660,7 +661,8 @@ export default function Shop({ shopId }: { shopId: string }) {
                 const active = i === stepIndex
                 return (
                   <div key={s.key} className={`status-step ${done ? 'done' : active ? 'active' : ''}`}>
-                    {s.label}
+                    <s.Icon size={16} />
+                    <span>{s.label}</span>
                   </div>
                 )
               })}
