@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { supabase } from '../supabase'
 import { errorText, loginToEmail, myShop } from '../lib/api'
+import { IconHand } from '../components/Icons'
 
 export default function Login() {
   const [login, setLogin] = useState('')
@@ -42,7 +43,7 @@ export default function Login() {
     <main className="page">
       <div className="wrap">
         <div className="hero">
-          <span className="emoji">👋</span>
+          <span className="hero-icon"><IconHand size={48} /></span>
           <p className="eyebrow">Shop login</p>
           <h1>Welcome back!</h1>
           <p className="muted">Use the login and password given to you by the admin.</p>

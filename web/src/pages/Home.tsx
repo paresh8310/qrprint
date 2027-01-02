@@ -1,9 +1,11 @@
+import { IconPrinter } from '../components/Icons'
+
 export default function Home() {
   return (
     <main className="page">
       <div className="wrap">
         <div className="hero">
-          <span className="emoji">🖨️</span>
+          <span className="hero-icon"><IconPrinter size={48} /></span>
           <p className="eyebrow">QRPrint</p>
           <h1>Print from your phone at your local xerox shop.</h1>
           <p className="muted">
