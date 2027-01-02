@@ -111,6 +111,25 @@ function pagesLabel(file: SavedFile): string {
   return `${file.pages} ${file.pages === 1 ? 'page' : 'pages'}${range ? ` (pages ${range})` : ''}`
 }
 
+function isShopOpenNow(shop: ShopPublic | null): boolean {
+  if (!shop) return false
+  if (!shop.is_open) return false
+  if (shop.open_time && shop.close_time) {
+    const now = new Date()
+    const mins = now.getHours() * 60 + now.getMinutes()
+    const [oh, om] = shop.open_time.split(':').map(Number)
+    const [ch, cm] = shop.close_time.split(':').map(Number)
+    const openMins = oh * 60 + om
+    const closeMins = ch * 60 + cm
+    if (mins < openMins || mins >= closeMins) return false
+  }
+  return true
+}
+
+function shortTime(value: string | null): string {
+  return value ? value.slice(0, 5) : ''
+}
+
 export default function Shop({ shopId }: { shopId: string }) {
   const [shop, setShop] = useState<ShopPublic | null>(null)
   const [loadingShop, setLoadingShop] = useState(true)
@@ -126,9 +145,23 @@ export default function Shop({ shopId }: { shopId: string }) {
   const [statuses, setStatuses] = useState<OrderStatus[]>([])
   const [savedFiles, setSavedFiles] = useState<SavedFile[]>([])
   const [billAmount, setBillAmount] = useState(0)
+  const [paid, setPaid] = useState(false)
+  const [payAmount, setPayAmount] = useState('')
+  const [upiQr, setUpiQr] = useState('')
   const [savedTotalPages, setSavedTotalPages] = useState(0)
   const idemRef = useRef<string | null>(null)
   const pollBreaker = useRef(new CircuitBreaker())
+
+  const overall = useMemo<OrderStatus | 'partial'>(() => {
+    if (statuses.length === 0) return 'waiting'
+    if (statuses.every((s) => s === 'waiting')) return 'waiting'
+    if (statuses.every((s) => s === 'denied')) return 'denied'
+    if (statuses.every((s) => s === 'expired')) return 'expired'
+    if (statuses.every((s) => s === 'printed')) return 'printed'
+    if (statuses.some((s) => s === 'failed')) return 'failed'
+    if (statuses.every((s) => s === 'printing' || s === 'printed')) return statuses.some((s) => s === 'printing') ? 'printing' : 'printed'
+    return 'partial'
+  }, [statuses])
 
   const [imgEditor, setImgEditor] = useState<{ key: string; url: string } | null>(null)
   const [cardEditor, setCardEditor] = useState<CardEditorState | null>(null)
@@ -166,6 +199,27 @@ export default function Shop({ shopId }: { shopId: string }) {
   }, [shopId])
 
   useEffect(() => {
+    if (billAmount > 0 && !payAmount) setPayAmount(String(billAmount))
+  }, [billAmount, payAmount])
+
+  useEffect(() => {
+    if (!(shop?.collect_payment && shop?.upi_id) || overall !== 'printed') {
+      setUpiQr('')
+      return
+    }
+    let alive = true
+    const link = `upi://pay?pa=${encodeURIComponent(shop.upi_id)}&pn=${encodeURIComponent(shop.upi_owner_name || shop.name)}&am=${Number(payAmount || billAmount).toFixed(2)}&cu=INR`
+    ;(async () => {
+      const { default: QRCode } = await import('qrcode')
+      const url = await QRCode.toDataURL(link, { width: 180, margin: 1 })
+      if (alive) setUpiQr(url)
+    })().catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [shop, overall, payAmount, billAmount])
+
+  useEffect(() => {
     if (!requestId) return
     let alive = true
     const refresh = async () => {
@@ -175,7 +229,12 @@ export default function Shop({ shopId }: { shopId: string }) {
         pollBreaker.current.success()
         if (!rows) return
         const sorted = [...rows].sort((a, b) => a.file_index - b.file_index)
-        if (alive) setStatuses(sorted.map((r) => r.status))
+        if (alive) {
+          setStatuses(sorted.map((r) => r.status))
+          const totalBill = sorted.reduce((sum, r) => sum + (r.bill_amount || 0), 0)
+          if (totalBill > 0) setBillAmount(totalBill)
+          setPaid(Boolean(sorted[0]?.paid))
+        }
       } catch {
         // Keep the last known status if the network blips.
         pollBreaker.current.failure()
@@ -515,6 +574,8 @@ export default function Shop({ shopId }: { shopId: string }) {
         setRequestId(rid)
         setRequestNo(rno)
         setBillAmount(totalBill)
+        setPaid(false)
+        setPayAmount(String(totalBill))
         setStatuses(created.map((o) => o.status))
         setStage('sent')
 
@@ -586,6 +647,8 @@ export default function Shop({ shopId }: { shopId: string }) {
     )
   }
 
+  const openNow = isShopOpenNow(shop)
+
   if (!shop || !shop.active) {
     return (
       <main className="page">
@@ -602,22 +665,6 @@ export default function Shop({ shopId }: { shopId: string }) {
     )
   }
 
-  const overall: OrderStatus | 'partial' =
-    statuses.length === 0
-      ? 'waiting'
-      : statuses.every((s) => s === 'waiting')
-        ? 'waiting'
-        : statuses.every((s) => s === 'denied')
-          ? 'denied'
-          : statuses.every((s) => s === 'expired')
-            ? 'expired'
-            : statuses.every((s) => s === 'printed')
-              ? 'printed'
-              : statuses.some((s) => s === 'failed')
-                ? 'failed'
-                : statuses.every((s) => s === 'printing' || s === 'printed')
-                  ? 'printing'
-                  : 'partial'
   const overallLine =
     overall === 'partial'
       ? 'Some files are approved and some are denied. Check each file below.'
@@ -630,6 +677,24 @@ export default function Shop({ shopId }: { shopId: string }) {
             : overall === 'failed'
               ? 'A file failed to print. Please ask the shop.'
               : statusLine(overall)
+
+  if (!openNow && stage !== 'sent') {
+    return (
+      <main className="page">
+        <div className="wrap">
+          <p className="eyebrow">Print at</p>
+          <h1>{shop?.name}</h1>
+          <section className="card">
+            <h2>Shop is closed</h2>
+            <p className="muted">{shop?.closed_message || 'The shop is closed right now. Please try again later.'}</p>
+            {shop?.open_time && shop?.close_time && (
+              <p className="muted">Opening hours: {shortTime(shop.open_time)} to {shortTime(shop.close_time)}</p>
+            )}
+          </section>
+        </div>
+      </main>
+    )
+  }
 
   if (stage === 'sent') {
     return (
@@ -712,6 +777,54 @@ export default function Shop({ shopId }: { shopId: string }) {
             <p className="small muted" style={{ marginTop: 10 }}>
               Bill amount: ₹{billAmount}. Final bill is confirmed at the counter.
             </p>
+            {shop.collect_payment && shop.upi_id && overall === 'printed' && (
+              <section className="card" style={{ marginTop: 10 }}>
+                <h3>Payment</h3>
+                <div className="summary-box" style={{ marginBottom: 10 }}>
+                  <div>
+                    <span>Amount due</span>
+                    {shop.upi_amount_editable ? (
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={payAmount}
+                        onChange={(e) => setPayAmount(e.target.value)}
+                        style={{ width: 100 }}
+                      />
+                    ) : (
+                      <b style={{ fontSize: '1.2rem', color: 'var(--brand)' }}>₹{billAmount}</b>
+                    )}
+                  </div>
+                  <div>
+                    <span>UPI ID</span>
+                    <b>{shop.upi_id}</b>
+                  </div>
+                </div>
+                {shop.upi_owner_name && <p className="small muted">Pay to: {shop.upi_owner_name}</p>}
+                <div className="row" style={{ marginTop: 8 }}>
+                  <a
+                    className="btn"
+                    href={`upi://pay?pa=${encodeURIComponent(shop.upi_id)}&pn=${encodeURIComponent(shop.upi_owner_name || shop.name)}&am=${Number(payAmount || billAmount).toFixed(2)}&cu=INR`}
+                  >
+                    Pay with UPI app
+                  </a>
+                </div>
+                {upiQr && (
+                  <div style={{ marginTop: 10, textAlign: 'center' }}>
+                    <img src={upiQr} alt="UPI payment QR" width={180} height={180} />
+                    <p className="small muted">Scan to pay on desktop.</p>
+                  </div>
+                )}
+                {shop.upi_qr_path && (
+                  <div style={{ marginTop: 10, textAlign: 'center' }}>
+                    <img src={supabase.storage.from('shop-assets').getPublicUrl(shop.upi_qr_path).data.publicUrl} alt="Owner UPI QR" width={180} height={180} />
+                    <p className="small muted">Owner UPI QR.</p>
+                  </div>
+                )}
+                {paid && <p className="alert ok" style={{ marginTop: 8 }}>Payment confirmed by the shop.</p>}
+              </section>
+            )}
             <p className="small muted" style={{ marginTop: 4 }}>
               Keep this page open. The status updates by itself.
             </p>
@@ -731,7 +844,11 @@ export default function Shop({ shopId }: { shopId: string }) {
       <div className="wrap">
         <p className="eyebrow">Print at</p>
         <h1>{shop.name}</h1>
-        <p className="muted">Upload your files. The shop will approve and print them.</p>
+        <p className="muted">
+          {openNow ? <span className="badge open">Open now</span> : <span className="badge closed">Closed</span>}
+          {shop.open_time && shop.close_time ? ` Hours: ${shortTime(shop.open_time)} - ${shortTime(shop.close_time)}. ` : ' '}
+          Upload your files. The shop will approve and print them.
+        </p>
 
         {error && <p className="alert error">{error}</p>}
         <section className="card">
