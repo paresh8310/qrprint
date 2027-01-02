@@ -210,7 +210,10 @@ export default function ImageEditor({ src, title, onCancel, onApply }: Props) {
                   min="-100"
                   max="100"
                   value={edits.brightness}
-                  onChange={(e) => setEdits((p) => ({ ...p, brightness: Number(e.currentTarget.value) }))}
+                  onChange={(e) => {
+                    const v = Number(e.currentTarget.value)
+                    setEdits((p) => ({ ...p, brightness: v }))
+                  }}
                 />
                 <b>{edits.brightness}</b>
               </label>
@@ -221,7 +224,10 @@ export default function ImageEditor({ src, title, onCancel, onApply }: Props) {
                   min="-100"
                   max="100"
                   value={edits.contrast}
-                  onChange={(e) => setEdits((p) => ({ ...p, contrast: Number(e.currentTarget.value) }))}
+                  onChange={(e) => {
+                    const v = Number(e.currentTarget.value)
+                    setEdits((p) => ({ ...p, contrast: v }))
+                  }}
                 />
                 <b>{edits.contrast}</b>
               </label>
