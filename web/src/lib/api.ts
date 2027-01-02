@@ -368,7 +368,6 @@ export function adminCall<T>(payload: Record<string, unknown>): Promise<T> {
         headers: {
           'Content-Type': 'application/json',
           apikey: SUPABASE_KEY,
-          'x-request-id': crypto.randomUUID(),
         },
         body: JSON.stringify(payload),
         signal: controller.signal,
