@@ -313,56 +313,28 @@ export default function Dashboard() {
       } catch {
         url = ''
       }
-      const label = `${g.request_no}.${f.file_index || 1} ${f.file_name}`
       if (!url) {
-        views.push(`<section class="file"><h2>${escapeHtml(label)}</h2><p>File not available. It may have been deleted.</p></section>`)
+        views.push('<section class="file"><p>File not available. It may have been deleted.</p></section>')
         continue
       }
       if (f.mime_type === 'application/pdf') {
-        views.push(
-          `<section class="file"><h2>${escapeHtml(label)}</h2><p class="meta">${f.pages} ${f.pages === 1 ? 'page' : 'pages'}</p><iframe src="${escapeHtml(url)}"></iframe></section>`,
-        )
+        views.push(`<section class="file"><iframe src="${escapeHtml(url)}"></iframe></section>`)
       } else {
-        views.push(
-          `<section class="file"><h2>${escapeHtml(label)}</h2><p class="meta">${f.pages} ${f.pages === 1 ? 'page' : 'pages'}</p><img src="${escapeHtml(url)}" alt="${escapeHtml(f.file_name)}"></section>`,
-        )
+        views.push(`<section class="file"><img src="${escapeHtml(url)}" alt=""></section>`)
       }
     }
 
-    const copies = g.copies
-    const colour = g.color_mode === 'color' ? 'Colour' : 'Black and white'
-    const sides = g.sides === 'duplex' ? 'Both sides' : 'One side'
     const html =
-      '<!doctype html><html><head><meta charset="utf-8"><title>Print request #' +
-      g.request_no +
-      '</title><style>' +
-      '@page{margin:10mm}html,body{margin:0;padding:0;font-family:system-ui,sans-serif;color:#14211f}' +
-      'h1{font-size:20px;margin:0 0 4px}.meta{color:#5b6b68;margin:2px 0}' +
-      '.bar{padding:12px 16px;border-bottom:1px solid #d9e2e0;display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}' +
-      '.vals{font-size:16px;font-weight:600}.vals span{margin-right:14px}' +
-      '.btn{padding:10px 18px;background:#0f766e;color:#fff;border:0;border-radius:8px;font-size:16px;cursor:pointer}' +
-      '.file{padding:12px 16px;page-break-before:always;break-before:page}' +
-      '.file:first-of-type{page-break-before:auto;break-before:auto}' +
-      '.file h2{font-size:15px;margin:0 0 2px}' +
-      '.file img{max-width:100%;height:auto;display:block;margin:8px 0}' +
-      '.file iframe{width:100%;height:900px;border:1px solid #d9e2e0}' +
-      '@media print{.bar,.btn,.file h2,.file .meta{display:none}.file{padding:0}.file img{margin:0}body{-webkit-print-color-adjust:exact;print-color-adjust:exact}}' +
+      '<!doctype html><html><head><meta charset="utf-8"><title></title><style>' +
+      '@page{margin:0;size:auto}html,body{margin:0;padding:0;background:#fff}' +
+      '.btn{position:fixed;top:12px;right:12px;z-index:2;padding:10px 18px;background:#0f766e;color:#fff;border:0;border-radius:8px;font-size:16px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.2)}' +
+      '.file{page-break-after:always;break-after:page}' +
+      '.file:last-of-type{page-break-after:auto;break-after:auto}' +
+      '.file img{width:100%;height:auto;display:block}' +
+      '.file iframe{width:100%;height:100vh;border:0;display:block}' +
+      '@media print{.btn{display:none}body{-webkit-print-color-adjust:exact;print-color-adjust:exact}}' +
       '</style></head><body>' +
-      '<div class="bar"><div><h1>Request #' +
-      g.request_no +
-      ' - ' +
-      escapeHtml(g.customer_name) +
-      '</h1><div class="vals"><span>Copies: ' +
-      copies +
-      '</span><span>Colour: ' +
-      colour +
-      '</span><span>Sides: ' +
-      sides +
-      '</span><span>Total pages: ' +
-      g.total_pages +
-      '</span><span>Bill: ' +
-      money(g.total_bill) +
-      '</span></div></div><button class="btn" id="print-btn" type="button">Print</button></div>' +
+      '<button class="btn" id="print-btn" type="button">Print</button>' +
       views.join('') +
       '<script>' +
       'var printed=false;' +
