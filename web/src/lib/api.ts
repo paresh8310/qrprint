@@ -208,6 +208,14 @@ export function claimRequestForBrowser(requestId: string): Promise<boolean> {
   })
 }
 
+export function claimOrderForBrowser(orderId: string): Promise<boolean> {
+  return timed('claim_order_for_browser', async () => {
+    const { data, error } = await supabase.rpc('claim_order_for_browser', { p_order_id: orderId })
+    if (error) throw new Error(rpcError(error))
+    return Boolean(data)
+  })
+}
+
 export function getRequest(requestId: string): Promise<Array<{
   request_id: string
   request_no: number
@@ -411,7 +419,6 @@ export function adminCall<T>(payload: Record<string, unknown>): Promise<T> {
           'Content-Type': 'application/json',
           apikey: SUPABASE_KEY,
           Authorization: `Bearer ${SUPABASE_KEY}`,
-          'x-request-id': crypto.randomUUID(),
         },
         body: JSON.stringify(payload),
         signal: controller.signal,

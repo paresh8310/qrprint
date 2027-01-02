@@ -53,8 +53,8 @@ function extOf(name: string): string {
 }
 
 function statusLine(status: OrderStatus): string {
-  if (status === 'printing') return 'Printing your files.'
-  if (status === 'printed') return 'Ready. Collect your pages at the counter.'
+  if (status === 'printing') return 'Approved. Printing now.'
+  if (status === 'printed') return 'Approved and printed. Collect your pages at the counter.'
   if (status === 'denied') return 'Denied by the shop.'
   if (status === 'failed') return 'Print failed. Please ask the shop.'
   if (status === 'expired') return 'Order expired. Please ask the shop.'
@@ -336,22 +336,34 @@ export default function Shop({ shopId }: { shopId: string }) {
     )
   }
 
-  const overall: OrderStatus | 'processing' =
+  const overall: OrderStatus | 'partial' =
     statuses.length === 0
       ? 'waiting'
       : statuses.every((s) => s === 'waiting')
         ? 'waiting'
-        : statuses.some((s) => s === 'printing')
-          ? 'printing'
-          : statuses.every((s) => s === 'printed')
-            ? 'printed'
-            : statuses.every((s) => s === 'denied')
-              ? 'denied'
+        : statuses.every((s) => s === 'denied')
+          ? 'denied'
+          : statuses.every((s) => s === 'expired')
+            ? 'expired'
+            : statuses.every((s) => s === 'printed')
+              ? 'printed'
               : statuses.some((s) => s === 'failed')
                 ? 'failed'
-                : 'processing'
+                : statuses.every((s) => s === 'printing' || s === 'printed')
+                  ? 'printing'
+                  : 'partial'
   const overallLine =
-    overall === 'processing' ? 'Part of your request is done. Please ask the shop.' : statusLine(overall as OrderStatus)
+    overall === 'partial'
+      ? 'Some files are approved and some are denied. Check each file below.'
+      : overall === 'printing'
+        ? 'All files are approved. Printing now.'
+        : overall === 'printed'
+          ? 'All files are printed. Collect your pages at the counter.'
+          : overall === 'denied'
+            ? 'All files were denied by the shop.'
+            : overall === 'failed'
+              ? 'A file failed to print. Please ask the shop.'
+              : statusLine(overall)
 
   const summary = (
     <div className="summary-box">
@@ -398,7 +410,7 @@ export default function Shop({ shopId }: { shopId: string }) {
               #{requestNo}
             </div>
             <div style={{ marginTop: 8 }}>
-              <span className={`badge ${overall === 'processing' ? 'printing' : overall}`}>
+              <span className={`badge ${overall}`}>
                 {overallLine}
               </span>
             </div>

@@ -4,11 +4,16 @@ import * as pdfjs from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { shopLink, supabase } from '../supabase'
 import {
+  approveOrder,
   approveRequest,
+  claimOrderForBrowser,
   claimRequestForBrowser,
+  deleteOrderFile,
   deleteRequestFiles,
+  denyOrder,
   denyRequest,
   errorText,
+  finishOrder,
   finishRequest,
   getDashboard,
   myShop,
@@ -28,7 +33,7 @@ pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
 const STATUS_LABEL: Record<OrderStatus, string> = {
   waiting: 'Waiting',
   printing: 'Approved - printing',
-  printed: 'Printed',
+  printed: 'Approved - printed',
   denied: 'Denied',
   failed: 'Print failed',
   expired: 'Expired',
@@ -37,7 +42,10 @@ const STATUS_LABEL: Record<OrderStatus, string> = {
 type GroupStatus = OrderStatus | 'partial'
 
 function groupLabel(status: GroupStatus): string {
-  if (status === 'partial') return 'Partly done'
+  if (status === 'partial') return 'Partly approved / denied'
+  if (status === 'printing') return 'Fully approved - printing'
+  if (status === 'printed') return 'Fully approved - printed'
+  if (status === 'denied') return 'Fully denied'
   return STATUS_LABEL[status]
 }
 
@@ -113,12 +121,20 @@ function groupOrders(orders: Order[]): RequestGroup[] {
 function groupStatus(g: RequestGroup): GroupStatus {
   const s = g.files.map((f) => f.status)
   if (s.every((x) => x === 'waiting')) return 'waiting'
-  if (s.some((x) => x === 'printing')) return 'printing'
-  if (s.every((x) => x === 'printed')) return 'printed'
   if (s.every((x) => x === 'denied')) return 'denied'
   if (s.every((x) => x === 'expired')) return 'expired'
+  if (s.every((x) => x === 'printed')) return 'printed'
   if (s.some((x) => x === 'failed')) return 'failed'
+  if (s.every((x) => x === 'printing' || x === 'printed')) {
+    return s.some((x) => x === 'printing') ? 'printing' : 'printed'
+  }
   return 'partial'
+}
+
+function dedupeOrders(list: Order[]): Order[] {
+  const map = new Map<string, Order>()
+  for (const o of list) map.set(o.id, o)
+  return [...map.values()].sort((a, b) => (a.file_index || 1) - (b.file_index || 1))
 }
 
 async function pdfPageImages(url: string): Promise<string[]> {
@@ -196,7 +212,11 @@ export default function Dashboard() {
   const [rateColor, setRateColor] = useState('5')
   const [savingRates, setSavingRates] = useState(false)
   const [rateError, setRateError] = useState('')
-  const pendingPrintRef = useRef<{ requestId: string; files: Order[] } | null>(null)
+  const pendingPrintRef = useRef<
+    | { mode: 'request'; requestId: string; filePaths: string[] }
+    | { mode: 'order'; orderId: string; filePath: string }
+    | null
+  >(null)
 
   const [query, setQuery] = useState('')
   const [debouncedQuery, setDebouncedQuery] = useState('')
@@ -314,19 +334,33 @@ export default function Dashboard() {
   // The print window sends a message after the print dialog closes.
   useEffect(() => {
     async function onMessage(e: MessageEvent) {
-      const data = e.data as { type?: string; requestId?: string } | null
-      if (!data || data.type !== 'qrprint-printed' || !data.requestId) return
+      const data = e.data as { type?: string; requestId?: string; orderId?: string } | null
+      if (!data || data.type !== 'qrprint-printed') return
       const pending = pendingPrintRef.current
-      if (!pending || pending.requestId !== data.requestId) return
+      if (!pending) return
+      if (pending.mode === 'order') {
+        if (data.orderId !== pending.orderId) return
+        pendingPrintRef.current = null
+        try {
+          await finishOrder(pending.orderId, 'printed')
+          await deleteOrderFile(pending.orderId, pending.filePath)
+        } catch {
+          // The file stays for cleanup if this fails.
+        }
+        await loadPage({ silent: true })
+        setNotice('File printed and removed.')
+        return
+      }
+      if (data.requestId !== pending.requestId) return
       pendingPrintRef.current = null
       try {
         await finishRequest(pending.requestId, 'printed')
-        await deleteRequestFiles(pending.requestId, pending.files.map((f) => f.file_path))
+        await deleteRequestFiles(pending.requestId, pending.filePaths)
       } catch {
         // The files stay for cleanup if this fails.
       }
       await loadPage({ silent: true })
-      setNotice('Request printed and files removed.')
+      setNotice('Approved files printed and removed.')
     }
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
@@ -360,6 +394,8 @@ export default function Dashboard() {
   async function onApprove(g: RequestGroup) {
     setError('')
     setNotice('')
+    const targets = g.files.filter((f) => f.status === 'waiting')
+    if (targets.length === 0) return
     setBusyId(g.request_id)
     const before = orders
     setOrders((prev) =>
@@ -369,6 +405,12 @@ export default function Dashboard() {
           : o,
       ),
     )
+
+    // Only approved files go to the print dialog.
+    const printFiles = dedupeOrders([
+      ...g.files.filter((f) => !f.file_deleted_at && ['printing', 'printed'].includes(f.status)),
+      ...targets.map((f) => ({ ...f, status: 'printing' as OrderStatus })),
+    ]).filter((f) => !f.file_deleted_at)
 
     // Open the print window now (inside the click) so the browser does not block it.
     const printWin = window.open('', '_blank')
@@ -398,9 +440,17 @@ export default function Dashboard() {
         return
       }
 
-      pendingPrintRef.current = { requestId: g.request_id, files: g.files }
-      await writePrintView(printWin, g)
-      setNotice(`Request #${g.request_no} approved. Confirm the print in the print dialog.`)
+      pendingPrintRef.current = {
+        mode: 'request',
+        requestId: g.request_id,
+        filePaths: printFiles.map((f) => f.file_path),
+      }
+      await writePrintView(printWin, { requestId: g.request_id, files: printFiles })
+      setNotice(
+        targets.length === 1
+          ? `File ${g.request_no}.${targets[0].file_index || 1} approved. Confirm the print in the print dialog.`
+          : `Approved files of request #${g.request_no}. Confirm the print in the print dialog.`,
+      )
     } catch (err) {
       if (printWin && !printWin.closed) printWin.close()
       setOrders(before)
@@ -410,48 +460,109 @@ export default function Dashboard() {
     }
   }
 
-  async function writePrintView(win: Window, g: RequestGroup) {
-    const files = [...g.files].sort((a, b) => (a.file_index || 1) - (b.file_index || 1))
+  async function onApproveFile(g: RequestGroup, f: Order) {
+    setError('')
+    setNotice('')
+    setBusyId(f.id)
+    const before = orders
+    setOrders((prev) =>
+      prev.map((o) => (o.id === f.id && o.status === 'waiting' ? { ...o, status: 'printing' as OrderStatus } : o)),
+    )
+
+    // Open the print window now (inside the click) so the browser does not block it.
+    const printWin = window.open('', '_blank')
+    try {
+      const ok = await approveOrder(f.id)
+      if (!ok) throw new Error('This file changed. Refresh and try again.')
+
+      await wait(2500)
+      const claimed = await claimOrderForBrowser(f.id)
+      if (!claimed) {
+        if (printWin) printWin.close()
+        setNotice(`File ${g.request_no}.${f.file_index || 1} approved. Printing on the shop computer.`)
+        await refresh()
+        return
+      }
+
+      await refresh()
+
+      if (!printWin) {
+        setNotice(`File ${g.request_no}.${f.file_index || 1} approved, but the print window was blocked. Allow pop-ups and press Approve on the file again.`)
+        return
+      }
+
+      const approvedFile = { ...f, status: 'printing' as OrderStatus }
+      pendingPrintRef.current = { mode: 'order', orderId: f.id, filePath: f.file_path }
+      await writePrintView(printWin, { requestId: g.request_id, orderId: f.id, files: [approvedFile] })
+      setNotice(`File ${g.request_no}.${f.file_index || 1} approved. Confirm the print in the print dialog.`)
+    } catch (err) {
+      if (printWin && !printWin.closed) printWin.close()
+      setOrders(before)
+      setError(errorText(err))
+    } finally {
+      setBusyId('')
+    }
+  }
+
+  async function writePrintView(
+    win: Window,
+    opts: { requestId: string; orderId?: string; files: Order[] },
+  ) {
+    // Only approved files are ever sent to the print dialog.
+    const files = [...opts.files]
+      .filter((f) => ['printing', 'printed'].includes(f.status) && !f.file_deleted_at)
+      .sort((a, b) => (a.file_index || 1) - (b.file_index || 1))
     const views: string[] = []
+    const infoLines: string[] = []
     const urls = await openFiles(files.map((f) => f.file_path)).catch(() => new Map<string, string>())
     for (const f of files) {
       const url = urls.get(f.file_path) || ''
+      infoLines.push(
+        `${f.request_no}.${f.file_index || 1} ${f.file_name} - ${f.pages} ${f.pages === 1 ? 'page' : 'pages'}, ${f.copies} ${f.copies === 1 ? 'copy' : 'copies'}, ${f.color_mode === 'color' ? 'Colour' : 'Black and white'}, ${f.sides === 'duplex' ? 'Both sides' : 'One side'}`,
+      )
+      const meta =
+        ` data-order-id="${escapeHtml(f.id)}" data-pages="${f.pages}" data-copies="${f.copies}"` +
+        ` data-color="${f.color_mode}" data-sides="${f.sides}"`
       if (!url) {
-        views.push('<section class="file"><p>File not available. It may have been deleted.</p></section>')
+        views.push(`<section class="file"${meta}><p>File not available. It may have been deleted.</p></section>`)
         continue
       }
       if (f.mime_type === 'application/pdf') {
         try {
           const pages = await pdfPageImages(url)
           for (const img of pages) {
-            views.push(`<section class="file"><img src="${img}" alt=""></section>`)
+            views.push(`<section class="file"${meta}><img src="${img}" alt=""></section>`)
           }
         } catch {
-          views.push('<section class="file"><p>Could not load this PDF. Close this window and approve again.</p></section>')
+          views.push(`<section class="file"${meta}><p>Could not load this PDF. Close this window and approve again.</p></section>`)
         }
       } else {
-        views.push(`<section class="file"><img src="${escapeHtml(url)}" alt="" loading="lazy" decoding="async"></section>`)
+        views.push(`<section class="file"${meta}><img src="${escapeHtml(url)}" alt="" loading="lazy" decoding="async"></section>`)
       }
     }
 
+    const info = infoLines.map((line) => `<div>${escapeHtml(line)}</div>`).join('')
+    const post = JSON.stringify({ type: 'qrprint-printed', requestId: opts.requestId, orderId: opts.orderId ?? null })
     const html =
       '<!doctype html><html><head><meta charset="utf-8"><title></title><style>' +
       '@page{margin:0;size:auto}html,body{margin:0;padding:0;background:#fff}' +
       '.btn{position:fixed;top:12px;right:12px;z-index:2;padding:10px 18px;background:#0f766e;color:#fff;border:0;border-radius:8px;font-size:16px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.2)}' +
+      '.info{position:fixed;top:12px;left:12px;right:120px;z-index:2;max-height:45vh;overflow:auto;padding:8px 12px;background:#f1f5f9;border:1px solid #cbd5e1;border-radius:8px;font:13px/1.4 system-ui,sans-serif;color:#0f172a}' +
       '.file{page-break-after:always;break-after:page}' +
       '.file:last-of-type{page-break-after:auto;break-after:auto}' +
       '.file img{width:100%;height:auto;display:block}' +
-      '@media print{.btn{display:none}body{-webkit-print-color-adjust:exact;print-color-adjust:exact}}' +
+      '@media print{.btn,.info{display:none}body{-webkit-print-color-adjust:exact;print-color-adjust:exact}}' +
       '</style></head><body>' +
       '<button class="btn" id="print-btn" type="button">Print</button>' +
+      (info ? `<div class="info">${info}</div>` : '') +
       views.join('') +
       '<script>' +
       'var printed=false;' +
       'function doPrint(){window.print()}' +
       'window.onload=function(){var b=document.getElementById("print-btn");if(b)b.onclick=doPrint;setTimeout(doPrint,1500)};' +
-      'window.onafterprint=function(){if(printed)return;printed=true;if(window.opener)window.opener.postMessage({type:"qrprint-printed",requestId:' +
-      JSON.stringify(g.request_id) +
-      '}, "*")};' +
+      'window.onafterprint=function(){if(printed)return;printed=true;if(window.opener)window.opener.postMessage(' +
+      post +
+      ', "*")};' +
       '</script></body></html>'
 
     win.document.open()
@@ -462,6 +573,8 @@ export default function Dashboard() {
   async function onDeny(g: RequestGroup) {
     setError('')
     setNotice('')
+    const targets = g.files.filter((f) => f.status === 'waiting')
+    if (targets.length === 0) return
     setBusyId(g.request_id)
     const before = orders
     setOrders((prev) =>
@@ -474,8 +587,36 @@ export default function Dashboard() {
     try {
       const ok = await denyRequest(g.request_id)
       if (!ok) throw new Error('This request changed. Refresh and try again.')
-      await deleteRequestFiles(g.request_id, g.files.map((f) => f.file_path))
-      setNotice(`Request #${g.request_no} denied and the files were removed.`)
+      for (const t of targets) {
+        await deleteOrderFile(t.id, t.file_path)
+      }
+      setNotice(
+        targets.length === 1
+          ? `File ${g.request_no}.${targets[0].file_index || 1} denied and the file was removed.`
+          : `Pending files of request #${g.request_no} denied and removed.`,
+      )
+      await refresh()
+    } catch (err) {
+      setOrders(before)
+      setError(errorText(err))
+    } finally {
+      setBusyId('')
+    }
+  }
+
+  async function onDenyFile(g: RequestGroup, f: Order) {
+    setError('')
+    setNotice('')
+    setBusyId(f.id)
+    const before = orders
+    setOrders((prev) =>
+      prev.map((o) => (o.id === f.id && o.status === 'waiting' ? { ...o, status: 'denied' as OrderStatus } : o)),
+    )
+    try {
+      const ok = await denyOrder(f.id)
+      if (!ok) throw new Error('This file changed. Refresh and try again.')
+      await deleteOrderFile(f.id, f.file_path)
+      setNotice(`File ${g.request_no}.${f.file_index || 1} denied and the file was removed.`)
       await refresh()
     } catch (err) {
       setOrders(before)
@@ -679,13 +820,13 @@ export default function Dashboard() {
             <ul className="order-list">
               {pagedGroups.map((g) => {
                 const status = groupStatus(g)
-                const busy = busyId === g.request_id
+                const busy = busyId !== ''
                 const hasWaiting = g.files.some((f) => f.status === 'waiting')
                 return (
                   <li className="order-item" key={g.request_id}>
                     <div className="order-top">
                       <b>#{g.request_no}</b>
-                      <span className={`badge ${status === 'partial' ? 'printing' : status}`}>
+                      <span className={`badge ${status}`}>
                         {groupLabel(status)}
                       </span>
                     </div>
@@ -717,7 +858,10 @@ export default function Dashboard() {
                             <span className={`badge ${f.status}`}>{STATUS_LABEL[f.status]}</span>
                           </div>
                           <div className="order-meta">
-                            {f.pages} {f.pages === 1 ? 'page' : 'pages'}
+                            {f.pages} {f.pages === 1 ? 'page' : 'pages'} · {f.copies}{' '}
+                            {f.copies === 1 ? 'copy' : 'copies'} ·{' '}
+                            {f.color_mode === 'color' ? 'Colour' : 'Black and white'} ·{' '}
+                            {f.sides === 'duplex' ? 'Both sides' : 'One side'}
                           </div>
                           <div className="order-actions">
                             {canOpen(f) && (
@@ -728,6 +872,26 @@ export default function Dashboard() {
                               >
                                 Open file
                               </button>
+                            )}
+                            {g.files.length > 1 && f.status === 'waiting' && (
+                              <>
+                                <button
+                                  className="btn small-btn"
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => onApproveFile(g, f)}
+                                >
+                                  Approve file
+                                </button>
+                                <button
+                                  className="btn danger small-btn"
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => onDenyFile(g, f)}
+                                >
+                                  Deny file
+                                </button>
+                              </>
                             )}
                           </div>
                         </li>
@@ -742,7 +906,7 @@ export default function Dashboard() {
                             disabled={busy}
                             onClick={() => onApprove(g)}
                           >
-                            Approve
+                            {g.files.length > 1 ? 'Approve all pending' : 'Approve'}
                           </button>
                           <button
                             className="btn danger small-btn"
@@ -750,7 +914,7 @@ export default function Dashboard() {
                             disabled={busy}
                             onClick={() => onDeny(g)}
                           >
-                            Deny
+                            {g.files.length > 1 ? 'Deny all pending' : 'Deny'}
                           </button>
                         </>
                       )}
