@@ -19,7 +19,10 @@ import {
   openFiles,
   orderStoragePaths,
   updateOrderSettings,
+  updateShopHours,
+  updateShopPaymentSettings,
   updateShopRates,
+  setPaymentStatus,
   type Order,
   type OrderStatus,
   type RequestGroup,
@@ -224,6 +227,21 @@ export default function Dashboard() {
   const [rateBw, setRateBw] = useState('2')
   const [rateColor, setRateColor] = useState('5')
   const [savingRates, setSavingRates] = useState(false)
+
+  const [collectPayment, setCollectPayment] = useState(false)
+  const [upiId, setUpiId] = useState('')
+  const [upiOwnerName, setUpiOwnerName] = useState('')
+  const [upiAmountEditable, setUpiAmountEditable] = useState(false)
+  const [upiQrPath, setUpiQrPath] = useState<string | null>(null)
+  const [savingPayment, setSavingPayment] = useState(false)
+  const [paymentError, setPaymentError] = useState('')
+
+  const [isOpen, setIsOpen] = useState(true)
+  const [openTime, setOpenTime] = useState('')
+  const [closeTime, setCloseTime] = useState('')
+  const [closedMessage, setClosedMessage] = useState('')
+  const [savingHours, setSavingHours] = useState(false)
+  const [hoursError, setHoursError] = useState('')
   const [rateError, setRateError] = useState('')
   const pendingPrintRef = useRef<
     | { mode: 'request'; requestId: string; filePaths: string[] }
@@ -334,6 +352,15 @@ export default function Dashboard() {
         setQr(dataUrl)
         setRateBw(String(s.rate_bw ?? 2))
         setRateColor(String(s.rate_color ?? 5))
+        setCollectPayment(Boolean(s.collect_payment))
+        setUpiId(s.upi_id || '')
+        setUpiOwnerName(s.upi_owner_name || '')
+        setUpiAmountEditable(Boolean(s.upi_amount_editable))
+        setUpiQrPath(s.upi_qr_path || null)
+        setIsOpen(Boolean(s.is_open))
+        setOpenTime(s.open_time ? String(s.open_time).slice(0, 5) : '')
+        setCloseTime(s.close_time ? String(s.close_time).slice(0, 5) : '')
+        setClosedMessage(s.closed_message || '')
       } catch (err) {
         if (alive) setError(errorText(err))
       } finally {
@@ -954,6 +981,128 @@ export default function Dashboard() {
     }
   }
 
+  async function onSavePayment() {
+    if (!shop) return
+    setPaymentError('')
+    setNotice('')
+    const trimmedUpi = upiId.trim()
+    if (collectPayment && trimmedUpi && !/^[A-Za-z0-9._-]{2,256}@[A-Za-z]{2,64}$/.test(trimmedUpi)) {
+      setPaymentError('UPI ID must look like name@bank.')
+      return
+    }
+    setSavingPayment(true)
+    try {
+      const ok = await updateShopPaymentSettings({
+        collectPayment,
+        upiId: trimmedUpi || null,
+        upiOwnerName: upiOwnerName.trim() || null,
+        upiQrPath,
+        upiAmountEditable,
+      })
+      if (!ok) throw new Error('Could not save payment settings.')
+      setShop({
+        ...shop,
+        collect_payment: collectPayment,
+        upi_id: trimmedUpi || null,
+        upi_owner_name: upiOwnerName.trim() || null,
+        upi_qr_path: upiQrPath,
+        upi_amount_editable: upiAmountEditable,
+      })
+      setNotice('Payment settings saved.')
+    } catch (err) {
+      setPaymentError(errorText(err))
+    } finally {
+      setSavingPayment(false)
+    }
+  }
+
+  async function onUpiQrChange(e: React.ChangeEvent<HTMLInputElement>) {
+    if (!shop) return
+    const file = e.target.files?.[0]
+    if (!file) return
+    setError('')
+    setNotice('')
+    const ext = file.name.split('.').pop()?.toLowerCase() || 'png'
+    const safeExt = ['png', 'jpg', 'jpeg', 'webp'].includes(ext) ? ext : 'png'
+    const path = `${shop.id}/upi-qr.${safeExt}`
+    try {
+      const { error: uploadError } = await supabase.storage
+        .from('shop-assets')
+        .upload(path, file, { upsert: true, contentType: file.type || 'image/png' })
+      if (uploadError) throw new Error(uploadError.message)
+      setUpiQrPath(path)
+      setNotice('UPI QR uploaded. Save payment settings to apply.')
+    } catch (err) {
+      setError(errorText(err))
+    }
+  }
+
+  async function onToggleOpen() {
+    if (!shop) return
+    const next = !isOpen
+    setIsOpen(next)
+    setHoursError('')
+    try {
+      const ok = await updateShopHours({
+        isOpen: next,
+        openTime: openTime || null,
+        closeTime: closeTime || null,
+        closedMessage: closedMessage || null,
+      })
+      if (!ok) throw new Error('Could not update shop status.')
+      setShop({ ...shop, is_open: next })
+      setNotice(next ? 'Shop marked open.' : 'Shop marked closed.')
+    } catch (err) {
+      setIsOpen(!next)
+      setHoursError(errorText(err))
+    }
+  }
+
+  async function onSaveHours() {
+    if (!shop) return
+    setHoursError('')
+    setNotice('')
+    if (openTime && closeTime && openTime >= closeTime) {
+      setHoursError('Open time must be before close time.')
+      return
+    }
+    setSavingHours(true)
+    try {
+      const ok = await updateShopHours({
+        isOpen,
+        openTime: openTime || null,
+        closeTime: closeTime || null,
+        closedMessage: closedMessage || null,
+      })
+      if (!ok) throw new Error('Could not save hours.')
+      setShop({
+        ...shop,
+        is_open: isOpen,
+        open_time: openTime || null,
+        close_time: closeTime || null,
+        closed_message: closedMessage || null,
+      })
+      setNotice('Shop hours saved.')
+    } catch (err) {
+      setHoursError(errorText(err))
+    } finally {
+      setSavingHours(false)
+    }
+  }
+
+  async function onMarkPaid(requestId: string, paidValue: boolean) {
+    setError('')
+    setNotice('')
+    try {
+      const ok = await setPaymentStatus(requestId, paidValue)
+      if (!ok) throw new Error('Could not update payment status.')
+      setOrders((prev) => prev.map((o) => (o.request_id === requestId ? { ...o, paid: paidValue } : o)))
+      setNotice(paidValue ? 'Payment marked received.' : 'Payment marked unpaid.')
+    } catch (err) {
+      setError(errorText(err))
+    }
+  }
+
   async function signOut() {
     await supabase.auth.signOut()
     window.location.hash = '#/login'
@@ -1005,6 +1154,12 @@ export default function Dashboard() {
             <p className="muted">
               {[shop.address, shop.city].filter(Boolean).join(', ') || 'Permanent shop link and orders'}
             </p>
+            <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span className={`badge ${isOpen ? 'open' : 'closed'}`}>{isOpen ? 'Open' : 'Closed'}</span>
+              <button type="button" className={`btn small-btn ${isOpen ? 'danger' : ''}`} onClick={onToggleOpen}>
+                {isOpen ? 'Close shop' : 'Open shop'}
+              </button>
+            </div>
           </div>
           <div className="dash-today">
             <div className="dash-today-item"><span>Requests</span><b>{today.requests}</b></div>
@@ -1109,6 +1264,34 @@ export default function Dashboard() {
                     <div className="order-meta">
                       <b className="bill-text">Bill: {money(g.total_bill)}</b>
                     </div>
+                    {shop.collect_payment && shop.upi_id && (
+                      <div className="order-meta">
+                        Payment:{' '}
+                        <span className={`badge ${g.files[0]?.paid ? 'paid' : 'unpaid'}`}>
+                          {g.files[0]?.paid ? 'Paid' : 'Unpaid'}
+                        </span>
+                        {!g.files[0]?.paid && (
+                          <button
+                            className="btn small-btn"
+                            type="button"
+                            style={{ marginLeft: 8 }}
+                            onClick={() => onMarkPaid(g.request_id, true)}
+                          >
+                            Payment received
+                          </button>
+                        )}
+                        {g.files[0]?.paid && (
+                          <button
+                            className="btn secondary small-btn"
+                            type="button"
+                            style={{ marginLeft: 8 }}
+                            onClick={() => onMarkPaid(g.request_id, false)}
+                          >
+                            Mark unpaid
+                          </button>
+                        )}
+                      </div>
+                    )}
                     <div className="order-meta">{orderTime(g.created_at)}</div>
                     {g.files.some((f) => f.error) && (
                       <div className="order-meta error-text">
@@ -1330,6 +1513,59 @@ export default function Dashboard() {
         </section>
 
         <div className="dash-side">
+          <section className="card">
+            <h2>Shop status and hours</h2>
+            <p className="muted small">Set opening hours. The shop follows them automatically.</p>
+            <div className="field">
+              <label>Open time</label>
+              <input type="time" value={openTime} onChange={(e) => setOpenTime(e.target.value)} />
+            </div>
+            <div className="field">
+              <label>Close time</label>
+              <input type="time" value={closeTime} onChange={(e) => setCloseTime(e.target.value)} />
+            </div>
+            <div className="field">
+              <label>Closed message</label>
+              <input type="text" value={closedMessage} onChange={(e) => setClosedMessage(e.target.value)} placeholder="We are closed right now." maxLength={200} />
+            </div>
+            {hoursError && <p className="alert error">{hoursError}</p>}
+            <button className="btn small-btn" type="button" onClick={onSaveHours} disabled={savingHours}>
+              {savingHours ? 'Saving...' : 'Save hours'}
+            </button>
+          </section>
+
+          <section className="card">
+            <h2>Payments</h2>
+            <p className="muted small">Collect UPI payment after printing.</p>
+            <div className="field">
+              <label>
+                <input type="checkbox" checked={collectPayment} onChange={(e) => setCollectPayment(e.target.checked)} /> Collect payment on QR
+              </label>
+            </div>
+            <div className="field">
+              <label>UPI ID</label>
+              <input type="text" value={upiId} onChange={(e) => setUpiId(e.target.value)} placeholder="name@bank" maxLength={256} />
+            </div>
+            <div className="field">
+              <label>Owner name for display</label>
+              <input type="text" value={upiOwnerName} onChange={(e) => setUpiOwnerName(e.target.value)} placeholder="Shop owner" maxLength={80} />
+            </div>
+            <div className="field">
+              <label>
+                <input type="checkbox" checked={upiAmountEditable} onChange={(e) => setUpiAmountEditable(e.target.checked)} /> Allow customer to edit amount
+              </label>
+            </div>
+            <div className="field">
+              <label>Owner UPI QR image (optional)</label>
+              <input type="file" accept="image/png,image/jpeg,image/webp" onChange={onUpiQrChange} />
+              {upiQrPath && <p className="small muted">Uploaded: {upiQrPath}</p>}
+            </div>
+            {paymentError && <p className="alert error">{paymentError}</p>}
+            <button className="btn small-btn" type="button" onClick={onSavePayment} disabled={savingPayment}>
+              {savingPayment ? 'Saving...' : 'Save payment settings'}
+            </button>
+          </section>
+
           <section className="card">
             <h2>Print rates</h2>
             <p className="muted">Price per page. Customers see the bill before they send files.</p>
