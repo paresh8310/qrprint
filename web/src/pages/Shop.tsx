@@ -640,8 +640,30 @@ export default function Shop({ shopId }: { shopId: string }) {
             <p className="muted" style={{ marginBottom: 6 }}>
               Request number
             </p>
-            <div className="order-no" style={{ fontSize: '52px', fontWeight: '900', margin: '6px 0 12px', background: 'linear-gradient(135deg,#6366f1 0%,#ec4899 100%)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent', lineHeight: '1', marginBottom: '8px' }}>
+            <div className="order-no" style={{ fontSize: '52px', fontWeight: '800', margin: '6px 0 12px', color: 'var(--brand-dark)', lineHeight: '1', marginBottom: '8px' }}>
               #{requestNo}
+            </div>
+            <div className="status-steps">
+              {[
+                { key: 'uploaded', label: 'Uploaded' },
+                { key: 'approved', label: 'Approved' },
+                { key: 'printing', label: 'Printing' },
+                { key: 'ready', label: 'Ready' },
+              ].map((s, i) => {
+                const stepIndex =
+                  overall === 'waiting' ? 0 :
+                  overall === 'printing' ? 2 :
+                  overall === 'printed' ? 3 :
+                  overall === 'denied' ? 0 :
+                  overall === 'failed' ? 2 : 1
+                const done = i < stepIndex
+                const active = i === stepIndex
+                return (
+                  <div key={s.key} className={`status-step ${done ? 'done' : active ? 'active' : ''}`}>
+                    {s.label}
+                  </div>
+                )
+              })}
             </div>
             <div style={{ marginTop: 8 }}>
               <span className={`badge ${overall}`}>
