@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import QRCode from 'qrcode'
+import * as pdfjs from 'pdfjs-dist'
+import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { shopLink, supabase } from '../supabase'
 import {
   approveRequest,
@@ -17,6 +19,8 @@ import {
   type RequestGroup,
   type Shop,
 } from '../lib/api'
+
+pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
 
 const STATUS_LABEL: Record<OrderStatus, string> = {
   waiting: 'Waiting',
@@ -112,6 +116,34 @@ function groupStatus(g: RequestGroup): GroupStatus {
   if (s.every((x) => x === 'expired')) return 'expired'
   if (s.some((x) => x === 'failed')) return 'failed'
   return 'partial'
+}
+
+async function pdfPageImages(url: string): Promise<string[]> {
+  const res = await fetch(url)
+  if (!res.ok) throw new Error('Could not load the PDF.')
+  const data = await res.arrayBuffer()
+  const doc = await pdfjs.getDocument({ data }).promise
+  const images: string[] = []
+  try {
+    for (let n = 1; n <= doc.numPages; n++) {
+      const page = await doc.getPage(n)
+      const base = page.getViewport({ scale: 1 })
+      const scale = Math.min(3, Math.max(2, 2000 / base.width))
+      const viewport = page.getViewport({ scale })
+      const canvas = document.createElement('canvas')
+      canvas.width = Math.floor(viewport.width)
+      canvas.height = Math.floor(viewport.height)
+      const ctx = canvas.getContext('2d')
+      if (!ctx) throw new Error('Could not draw the PDF page.')
+      ctx.fillStyle = '#fff'
+      ctx.fillRect(0, 0, canvas.width, canvas.height)
+      await page.render({ canvasContext: ctx, viewport }).promise
+      images.push(canvas.toDataURL('image/jpeg', 0.95))
+    }
+  } finally {
+    await doc.destroy()
+  }
+  return images
 }
 
 function wait(ms: number): Promise<void> {
@@ -318,7 +350,14 @@ export default function Dashboard() {
         continue
       }
       if (f.mime_type === 'application/pdf') {
-        views.push(`<section class="file"><iframe src="${escapeHtml(url)}"></iframe></section>`)
+        try {
+          const pages = await pdfPageImages(url)
+          for (const img of pages) {
+            views.push(`<section class="file"><img src="${img}" alt=""></section>`)
+          }
+        } catch {
+          views.push('<section class="file"><p>Could not load this PDF. Close this window and approve again.</p></section>')
+        }
       } else {
         views.push(`<section class="file"><img src="${escapeHtml(url)}" alt=""></section>`)
       }
@@ -331,7 +370,6 @@ export default function Dashboard() {
       '.file{page-break-after:always;break-after:page}' +
       '.file:last-of-type{page-break-after:auto;break-after:auto}' +
       '.file img{width:100%;height:auto;display:block}' +
-      '.file iframe{width:100%;height:100vh;border:0;display:block}' +
       '@media print{.btn{display:none}body{-webkit-print-color-adjust:exact;print-color-adjust:exact}}' +
       '</style></head><body>' +
       '<button class="btn" id="print-btn" type="button">Print</button>' +
