@@ -433,7 +433,7 @@ export function denyOrder(orderId: string): Promise<boolean> {
 // Short-lived signed link for a private file (60 seconds).
 export function openFile(filePath: string): Promise<string> {
   return timed('signed_url', async () => {
-    const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(filePath, 60)
+    const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(filePath, 120)
     if (error || !data) throw new Error(error ? rpcError(error) : 'Could not open the file.')
     return data.signedUrl
   })
@@ -444,7 +444,7 @@ export function openFiles(paths: string[]): Promise<Map<string, string>> {
   return timed('signed_urls', async () => {
     const result = new Map<string, string>()
     if (paths.length === 0) return result
-    const { data, error } = await supabase.storage.from(BUCKET).createSignedUrls(paths, 60)
+    const { data, error } = await supabase.storage.from(BUCKET).createSignedUrls(paths, 120)
     if (error || !data) throw new Error(error ? rpcError(error) : 'Could not open the files.')
     for (const item of data) {
       if (item.path && item.signedUrl) result.set(item.path, item.signedUrl)

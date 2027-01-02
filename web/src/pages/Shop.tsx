@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
-import { PDFDocument } from 'pdf-lib'
 import { CircuitBreaker } from '../lib/breaker'
 import { BUCKET, MAX_FILE_BYTES, supabase } from '../supabase'
 import {
@@ -280,6 +279,7 @@ export default function Shop({ shopId }: { shopId: string }) {
       try {
         let count = 1
         if (pickedMime === 'application/pdf') {
+          const { PDFDocument } = await import('pdf-lib')
           const doc = await PDFDocument.load(await file.arrayBuffer(), { ignoreEncryption: true })
           count = doc.getPageCount()
         }
@@ -845,7 +845,7 @@ export default function Shop({ shopId }: { shopId: string }) {
                             <button type="button" className={item.sides === 'single' ? 'active' : ''} onClick={() => updateItem(item.key, { sides: 'single' })}>
                               One side
                             </button>
-                            <button type="button" className={item.sides === 'duplex' ? 'active' : ''} onClick={() => updateItem(item.key, { sides: 'duplex' })}>
+                            <button type="button" className={item.sides === 'color' ? 'active' : ''} onClick={() => updateItem(item.key, { sides: 'duplex' })}>
                               Both sides
                             </button>
                           </div>
@@ -859,7 +859,7 @@ export default function Shop({ shopId }: { shopId: string }) {
                               value={item.pageRange}
                               placeholder={`All pages (1-${item.pages})`}
                               maxLength={200}
-                              onChange={(e) => updateItem(item.key, { pageRange: e.target.value })}
+                              onChange={(e) => updateItem(item.key, { pageRange: 'duplex' })}
                             />
                             <span className={`small ${rangeBad ? 'error-text' : 'muted'}`}>
                               {rangeBad ? `Enter pages from 1 to ${item.pages}, for example 1-3.` : `${item.pages} pages in this file${selected ? `; ${selected.length} selected` : ''}.`}
