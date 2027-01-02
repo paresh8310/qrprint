@@ -1,17 +1,27 @@
-import { useEffect, useState } from 'react'
+import { Suspense, lazy, useEffect, useState } from 'react'
 import Home from './pages/Home'
-import Login from './pages/Login'
-import Dashboard from './pages/Dashboard'
-import Admin from './pages/Admin'
-import Shop from './pages/Shop'
+
+const Login = lazy(() => import('./pages/Login'))
+const Dashboard = lazy(() => import('./pages/Dashboard'))
+const Admin = lazy(() => import('./pages/Admin'))
+const Shop = lazy(() => import('./pages/Shop'))
 
 function currentHash(): string {
   return window.location.hash.replace(/^#/, '') || '/'
 }
 
+function PageFallback() {
+  return (
+    <main className="page">
+      <div className="wrap">
+        <p className="muted">Loading...</p>
+      </div>
+    </main>
+  )
+}
+
 export default function App() {
   const [hash, setHash] = useState(currentHash)
-
   useEffect(() => {
     const onChange = () => setHash(currentHash())
     window.addEventListener('hashchange', onChange)
@@ -19,12 +29,17 @@ export default function App() {
   }, [])
 
   const path = hash.split('?')[0]
-
+  let content: JSX.Element
   if (path.startsWith('/shop/')) {
-    return <Shop shopId={decodeURIComponent(path.slice('/shop/'.length))} />
+    content = <Shop shopId={decodeURIComponent(path.slice('/shop/'.length))} />
+  } else if (path === '/login') {
+    content = <Login />
+  } else if (path === '/dashboard') {
+    content = <Dashboard />
+  } else if (path === '/admin') {
+    content = <Admin />
+  } else {
+    content = <Home />
   }
-  if (path === '/login') return <Login />
-  if (path === '/dashboard') return <Dashboard />
-  if (path === '/admin') return <Admin />
-  return <Home />
+  return <Suspense fallback={<PageFallback />}>{content}</Suspense>
 }

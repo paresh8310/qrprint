@@ -81,7 +81,7 @@ function CardSide({ label, img, crop, onChange }: SideProps) {
           Auto detect
         </button>
       </div>
-      <div className="crop-wrap" style={{ aspectRatio: `${dims.w} / ${dims.h}` }}>
+      <div className="crop-wrap">
         <canvas ref={canvasRef} className="editor-canvas" />
         <CropBox
           rect={crop}

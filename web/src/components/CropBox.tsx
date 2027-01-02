@@ -16,7 +16,9 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 // Touch-friendly crop box. The parent must be position: relative and match the image size.
-export default function CropBox({ rect, aspect, imageW, imageH, onChange }: Props) {
+import { memo } from 'react'
+
+function CropBoxImpl({ rect, aspect, imageW, imageH, onChange }: Props) {
   const overlayRef = useRef<HTMLDivElement | null>(null)
   const drag = useRef<{ mode: DragMode; x: number; y: number; rect: CropRect } | null>(null)
 
@@ -110,3 +112,5 @@ export default function CropBox({ rect, aspect, imageW, imageH, onChange }: Prop
     </div>
   )
 }
+
+export default memo(CropBoxImpl)

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import CropBox from './CropBox'
 import {
   CARD_ASPECT,
@@ -7,6 +7,7 @@ import {
   canvasToBlob,
   drawBase,
   drawEdited,
+  fullRect,
   loadImage,
   rotateCrop90,
   type CropRect,
@@ -60,27 +61,32 @@ export default function ImageEditor({ src, title, onCancel, onApply }: Props) {
     }
   }, [src])
 
-  // Draw the preview with rotate, flip, straighten and tone (crop shown as a box).
+  // Draw the preview with rotate, flip and straighten only. Tone is applied with CSS
+  // so the brightness and contrast sliders stay smooth.
   useEffect(() => {
     if (!img || !canvasRef.current) return
     const canvas = canvasRef.current
     const ctx = canvas.getContext('2d')
     if (!ctx) return
-    const preview = drawEdited(img, { ...edits, crop: null }, 720)
+    const preview = drawBase(img, edits.rotate, edits.angle, edits.flipH, edits.flipV, 720)
     canvas.width = preview.width
     canvas.height = preview.height
     ctx.drawImage(preview, 0, 0)
     setBaseDims({ w: preview.width, h: preview.height })
-  }, [img, edits.rotate, edits.angle, edits.flipH, edits.flipV, edits.brightness, edits.contrast])
+  }, [img, edits.rotate, edits.angle, edits.flipH, edits.flipV])
 
-  function setCrop(rect: CropRect) {
+  const setCrop = useCallback((rect: CropRect) => {
     setEdits((prev) => ({ ...prev, crop: rect }))
-  }
+  }, [])
 
   function chooseAspect(value: number | null) {
     setAspect(value)
     if (!img) return
-    if (value === null) return
+    if (value === null) {
+      // Free crop: start from the whole image so the box can be moved and resized.
+      setCrop(fullRect())
+      return
+    }
     const dims = drawBase(img, edits.rotate, edits.angle, edits.flipH, edits.flipV, 720)
     let w = 0.9
     let h = (w * dims.width) / (value * dims.height)
@@ -133,8 +139,12 @@ export default function ImageEditor({ src, title, onCancel, onApply }: Props) {
         {img && (
           <>
             <div className="editor-stage">
-              <div className="crop-wrap" style={{ aspectRatio: `${baseDims.w} / ${baseDims.h}` }}>
-                <canvas ref={canvasRef} className="editor-canvas" />
+              <div className="crop-wrap">
+                <canvas
+                  ref={canvasRef}
+                  className="editor-canvas"
+                  style={{ filter: `brightness(${1 + edits.brightness / 100}) contrast(${1 + edits.contrast / 100})` }}
+                />
                 {crop && (
                   <CropBox
                     rect={crop}
