@@ -1,15 +1,15 @@
 /* QRPrint design system - bright, friendly, animated, phone-first */
 
 :root {
-  --brand: #6366f1;
-  --brand-dark: #4f46e5;
-  --brand-2: #ec4899;
+  --brand: #ea580c;
+  --brand-dark: #c2410c;
+  --brand-2: #f43f5e;
   --accent: #f59e0b;
   --success: #10b981;
   --danger: #ef4444;
   --info: #0ea5e9;
   --ink: #0f172a;
-  --muted: #64748b;
+  --muted: #334155;
   --line: #e2e8f0;
   --bg: #f8fafc;
   --card: #ffffff;
@@ -17,9 +17,9 @@
   --radius-sm: 12px;
   --shadow: 0 12px 32px rgba(15, 23, 42, 0.09);
   --shadow-sm: 0 4px 14px rgba(15, 23, 42, 0.07);
-  --grad: linear-gradient(135deg, #6366f1 0%, #ec4899 100%);
+  --grad: linear-gradient(135deg, #ea580c 0%, #f43f5e 100%);
   --grad-warm: linear-gradient(135deg, #f59e0b 0%, #ef4444 100%);
-  --grad-cool: linear-gradient(135deg, #0ea5e9 0%, #6366f1 100%);
+  --grad-cool: linear-gradient(135deg, #0ea5e9 0%, #ea580c 100%);
 }
 
 * { box-sizing: border-box; }
@@ -38,16 +38,15 @@ html, body {
 a { color: var(--brand-dark); text-decoration: none; }
 a:hover { text-decoration: underline; }
 
-/* Animated background blobs */
+/* Soft background blobs (static, no animation for smooth scrolling) */
 body::before, body::after {
   content: '';
   position: fixed;
   border-radius: 50%;
-  filter: blur(80px);
-  opacity: 0.35;
+  filter: blur(60px);
+  opacity: 0.22;
   z-index: -1;
   pointer-events: none;
-  animation: floatBlob 18s ease-in-out infinite;
 }
 body::before {
   width: 360px; height: 360px;
@@ -58,11 +57,6 @@ body::after {
   width: 320px; height: 320px;
   background: #fbcfe8;
   bottom: -100px; right: -100px;
-  animation-delay: -9s;
-}
-@keyframes floatBlob {
-  0%, 100% { transform: translate(0,0) scale(1); }
-  50% { transform: translate(40px, 30px) scale(1.1); }
 }
 
 .page {
@@ -527,7 +521,7 @@ h2 { font-size: 20px; margin: 0 0 6px; font-weight: 700; }
 .modal-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
 .modal-head h2{margin:0;font-size:1.2rem}
 .editor-stage{display:flex;justify-content:center;background:#f1f5f9;border-radius:10px;padding:8px;max-height:52vh;overflow:auto}
-.crop-wrap{position:relative;max-width:100%;max-height:46vh;display:inline-block;line-height:0;touch-action:none}
+.crop-wrap{position:relative;display:inline-block;max-width:100%;line-height:0;touch-action:none;overflow:hidden}
 .editor-canvas{max-width:100%;max-height:46vh;width:auto;height:auto;display:block;border-radius:6px}
 .crop-overlay{position:absolute;inset:0;touch-action:none;overflow:hidden}
 .crop-box{position:absolute;border:2px solid #0f766e;box-shadow:0 0 0 9999px rgba(15,23,42,.45);cursor:move;touch-action:none}
@@ -547,3 +541,59 @@ h2 { font-size: 20px; margin: 0 0 6px; font-weight: 700; }
 .card-preview-wrap{display:flex;justify-content:center;margin-top:8px}
 .card-preview{max-width:260px;width:100%;height:auto;border:1px solid #cbd5e1;border-radius:6px}
 @media (max-width:560px){.card-sides{grid-template-columns:1fr}.modal-card{padding:12px}}
+
+/* Dashboard redesign */
+.dash-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+}
+.dash-stats-card { padding: 14px; }
+.stat-card {
+  background: linear-gradient(135deg, #eef2ff 0%, #fdf2f8 100%);
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.stat-icon { font-size: 22px; }
+.stat-value { font-size: 26px; font-weight: 800; color: var(--ink); }
+.stat-label { font-size: 13px; color: var(--muted); font-weight: 600; }
+.dash-side {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.dash-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.dash-today {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.dash-today-item {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  min-width: 70px;
+}
+.dash-today-item span { font-size: 11px; color: var(--muted); font-weight: 700; text-transform: uppercase; }
+.dash-today-item b { font-size: 18px; color: var(--ink); }
+.qr { max-width: 220px; }
+@media (max-width: 720px) {
+  .dash-stats { grid-template-columns: 1fr; }
+  .dash-side { grid-template-columns: 1fr; }
+  .wrap { max-width: 100%; }
+}
