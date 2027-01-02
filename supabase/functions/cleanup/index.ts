@@ -145,14 +145,14 @@ Deno.serve(async (req) => {
       const [{ data: done, error: doneError }, { data: old, error: oldError }] = await Promise.all([
         supabase
           .from('orders')
-          .select('id, file_path, status')
+          .select('id, file_path, edited_path, card_front_path, card_back_path, status')
           .in('status', ['printed', 'denied', 'expired'])
           .is('file_deleted_at', null)
           .order('id', { ascending: true })
           .limit(DELETE_BATCH),
         supabase
           .from('orders')
-          .select('id, file_path, status')
+          .select('id, file_path, edited_path, card_front_path, card_back_path, status')
           .lt('created_at', cutoff)
           .is('file_deleted_at', null)
           .order('id', { ascending: true })
@@ -167,13 +167,13 @@ Deno.serve(async (req) => {
         })
       }
 
-      const byId = new Map<string, { id: string; file_path: string; status: string }>()
+      const byId = new Map<string, { id: string; file_path: string; edited_path: string | null; card_front_path: string | null; card_back_path: string | null; status: string }>()
       for (const row of done ?? []) byId.set(row.id, row)
       for (const row of old ?? []) byId.set(row.id, row)
       const rows = [...byId.values()]
       if (rows.length === 0) break
 
-      const paths = rows.map((r) => r.file_path).filter(Boolean)
+      const paths = rows.flatMap((r) => [r.file_path, r.edited_path, r.card_front_path, r.card_back_path].filter((p): p is string => Boolean(p)))
       for (let i = 0; i < paths.length; i += REMOVE_CHUNK) {
         const { error: removeError } = await supabase.storage.from('print-files').remove(paths.slice(i, i + REMOVE_CHUNK))
         if (removeError) {

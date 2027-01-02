@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import QRCode from 'qrcode'
 import * as pdfjs from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
-import { shopLink, supabase } from '../supabase'
+import { BUCKET, shopLink, supabase } from '../supabase'
 import {
   approveOrder,
   approveRequest,
@@ -19,6 +19,8 @@ import {
   myShop,
   openFile,
   openFiles,
+  orderStoragePaths,
+  updateOrderSettings,
   updateShopRates,
   type Order,
   type OrderStatus,
@@ -27,6 +29,9 @@ import {
   type TodayStats,
 } from '../lib/api'
 import { CircuitBreaker } from '../lib/breaker'
+import { parsePageRange, type CardCrops, type ImageEdits } from '../lib/imaging'
+import ImageEditor from '../components/ImageEditor'
+import CardEditor from '../components/CardEditor'
 
 pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
 
@@ -82,8 +87,25 @@ function escapeHtml(value: string): string {
 
 function orderBill(o: Order): number {
   if (o.bill_amount != null) return Number(o.bill_amount)
-  if (o.rate_used != null) return o.pages * o.copies * Number(o.rate_used)
+  if (o.rate_used != null) return (o.print_pages || o.pages) * o.copies * Number(o.rate_used)
   return 0
+}
+
+function printPath(o: Order): string {
+  return o.edited_path || o.file_path
+}
+
+function pageRangeText(o: Order): string {
+  const range = (o.page_range || '').trim()
+  if (!range) return ''
+  return `pages ${range} (${o.print_pages || o.pages} of ${o.pages})`
+}
+
+function fileSettingsText(o: Order): string {
+  const pagesText = o.is_card
+    ? 'ID card page'
+    : `${o.print_pages || o.pages} ${(o.print_pages || o.pages) === 1 ? 'page' : 'pages'}${o.page_range ? ` of ${o.pages} (${o.page_range})` : ''}`
+  return `${pagesText} · ${o.copies} ${o.copies === 1 ? 'copy' : 'copies'} · ${o.color_mode === 'color' ? 'Colour' : 'Black and white'} · ${o.sides === 'duplex' ? 'Both sides' : 'One side'}`
 }
 
 function groupOrders(orders: Order[]): RequestGroup[] {
@@ -107,7 +129,7 @@ function groupOrders(orders: Order[]): RequestGroup[] {
       map.set(key, g)
     }
     g.files.push(o)
-    g.total_pages += o.pages
+    g.total_pages += o.print_pages || o.pages
     g.total_bill += orderBill(o)
   }
   const groups = [...map.values()]
@@ -137,14 +159,16 @@ function dedupeOrders(list: Order[]): Order[] {
   return [...map.values()].sort((a, b) => (a.file_index || 1) - (b.file_index || 1))
 }
 
-async function pdfPageImages(url: string): Promise<string[]> {
+async function pdfPageImages(url: string, pageNumbers?: number[] | null): Promise<string[]> {
   const res = await fetch(url)
   if (!res.ok) throw new Error('Could not load the PDF.')
   const data = await res.arrayBuffer()
   const doc = await pdfjs.getDocument({ data }).promise
   const images: string[] = []
   try {
-    for (let n = 1; n <= doc.numPages; n++) {
+    const list = pageNumbers && pageNumbers.length ? pageNumbers : Array.from({ length: doc.numPages }, (_, i) => i + 1)
+    for (const n of list) {
+      if (n < 1 || n > doc.numPages) continue
       const page = await doc.getPage(n)
       const base = page.getViewport({ scale: 1 })
       const scale = Math.min(3, Math.max(2, 2000 / base.width))
@@ -214,9 +238,23 @@ export default function Dashboard() {
   const [rateError, setRateError] = useState('')
   const pendingPrintRef = useRef<
     | { mode: 'request'; requestId: string; filePaths: string[] }
-    | { mode: 'order'; orderId: string; filePath: string }
+    | { mode: 'order'; orderId: string; filePaths: string[] }
     | null
   >(null)
+
+  const [editSettingsId, setEditSettingsId] = useState('')
+  const [editCopies, setEditCopies] = useState(1)
+  const [editColor, setEditColor] = useState<'bw' | 'color'>('bw')
+  const [editSides, setEditSides] = useState<'single' | 'duplex'>('single')
+  const [editRange, setEditRange] = useState('')
+  const [editNote, setEditNote] = useState('')
+  const [ownerImgEditor, setOwnerImgEditor] = useState<{ orderId: string; url: string } | null>(null)
+  const [ownerCardEditor, setOwnerCardEditor] = useState<{
+    orderId: string
+    frontUrl: string
+    backUrl: string
+    initialCrops: CardCrops | null
+  } | null>(null)
 
   const [query, setQuery] = useState('')
   const [debouncedQuery, setDebouncedQuery] = useState('')
@@ -343,7 +381,7 @@ export default function Dashboard() {
         pendingPrintRef.current = null
         try {
           await finishOrder(pending.orderId, 'printed')
-          await deleteOrderFile(pending.orderId, pending.filePath)
+          await deleteOrderFile(pending.orderId, pending.filePaths)
         } catch {
           // The file stays for cleanup if this fails.
         }
@@ -408,7 +446,7 @@ export default function Dashboard() {
 
     // Only approved files go to the print dialog.
     const printFiles = dedupeOrders([
-      ...g.files.filter((f) => !f.file_deleted_at && ['printing', 'printed'].includes(f.status)),
+      ...g.files.filter((f) => !f.file_deleted_at && f.status === 'printing'),
       ...targets.map((f) => ({ ...f, status: 'printing' as OrderStatus })),
     ]).filter((f) => !f.file_deleted_at)
 
@@ -443,7 +481,7 @@ export default function Dashboard() {
       pendingPrintRef.current = {
         mode: 'request',
         requestId: g.request_id,
-        filePaths: printFiles.map((f) => f.file_path),
+        filePaths: printFiles.flatMap((f) => orderStoragePaths(f)),
       }
       await writePrintView(printWin, { requestId: g.request_id, files: printFiles })
       setNotice(
@@ -492,7 +530,7 @@ export default function Dashboard() {
       }
 
       const approvedFile = { ...f, status: 'printing' as OrderStatus }
-      pendingPrintRef.current = { mode: 'order', orderId: f.id, filePath: f.file_path }
+      pendingPrintRef.current = { mode: 'order', orderId: f.id, filePaths: orderStoragePaths(f) }
       await writePrintView(printWin, { requestId: g.request_id, orderId: f.id, files: [approvedFile] })
       setNotice(`File ${g.request_no}.${f.file_index || 1} approved. Confirm the print in the print dialog.`)
     } catch (err) {
@@ -514,22 +552,35 @@ export default function Dashboard() {
       .sort((a, b) => (a.file_index || 1) - (b.file_index || 1))
     const views: string[] = []
     const infoLines: string[] = []
-    const urls = await openFiles(files.map((f) => f.file_path)).catch(() => new Map<string, string>())
+    const urls = await openFiles(files.map((f) => printPath(f))).catch(() => new Map<string, string>())
     for (const f of files) {
-      const url = urls.get(f.file_path) || ''
+      const url = urls.get(printPath(f)) || ''
+      const range = (f.page_range || '').trim()
+      const pagesText = f.is_card
+        ? 'ID card A4 page'
+        : range
+          ? `${f.print_pages || f.pages} of ${f.pages} pages (${range})`
+          : `${f.pages} ${f.pages === 1 ? 'page' : 'pages'}`
       infoLines.push(
-        `${f.request_no}.${f.file_index || 1} ${f.file_name} - ${f.pages} ${f.pages === 1 ? 'page' : 'pages'}, ${f.copies} ${f.copies === 1 ? 'copy' : 'copies'}, ${f.color_mode === 'color' ? 'Colour' : 'Black and white'}, ${f.sides === 'duplex' ? 'Both sides' : 'One side'}`,
+        `${f.request_no}.${f.file_index || 1} ${f.file_name} - ${pagesText}, ${f.copies} ${f.copies === 1 ? 'copy' : 'copies'}, ${f.color_mode === 'color' ? 'Colour' : 'Black and white'}, ${f.sides === 'duplex' ? 'Both sides' : 'One side'}${f.note ? `, note: ${f.note}` : ''}`,
       )
       const meta =
-        ` data-order-id="${escapeHtml(f.id)}" data-pages="${f.pages}" data-copies="${f.copies}"` +
-        ` data-color="${f.color_mode}" data-sides="${f.sides}"`
+        ` data-order-id="${escapeHtml(f.id)}" data-pages="${f.print_pages || f.pages}" data-copies="${f.copies}"` +
+        ` data-color="${f.color_mode}" data-sides="${f.sides}"` +
+        ` data-page-range="${escapeHtml(range)}" data-print-path="${escapeHtml(printPath(f))}"` +
+        (f.note ? ` data-note="${escapeHtml(f.note)}"` : '')
       if (!url) {
         views.push(`<section class="file"${meta}><p>File not available. It may have been deleted.</p></section>`)
         continue
       }
       if (f.mime_type === 'application/pdf') {
+        const pageList = parsePageRange(range, f.pages)
+        if (!pageList) {
+          views.push(`<section class="file"${meta}><p>Page range is not valid for this file. Close this window and fix the settings before printing.</p></section>`)
+          continue
+        }
         try {
-          const pages = await pdfPageImages(url)
+          const pages = await pdfPageImages(url, pageList)
           for (const img of pages) {
             views.push(`<section class="file"${meta}><img src="${img}" alt=""></section>`)
           }
@@ -537,7 +588,7 @@ export default function Dashboard() {
           views.push(`<section class="file"${meta}><p>Could not load this PDF. Close this window and approve again.</p></section>`)
         }
       } else {
-        views.push(`<section class="file"${meta}><img src="${escapeHtml(url)}" alt="" loading="lazy" decoding="async"></section>`)
+        views.push(`<section class="file${f.is_card ? ' card-page' : ''}"${meta}><img src="${escapeHtml(url)}" alt="" decoding="async"></section>`)
       }
     }
 
@@ -570,6 +621,159 @@ export default function Dashboard() {
     win.document.close()
   }
 
+  function startEditSettings(f: Order) {
+    setEditSettingsId(f.id)
+    setEditCopies(f.copies)
+    setEditColor(f.color_mode)
+    setEditSides(f.sides)
+    setEditRange(f.page_range || '')
+    setEditNote(f.note || '')
+  }
+
+  async function saveEditSettings(f: Order) {
+    setError('')
+    setNotice('')
+    if (f.pages > 1 && parsePageRange(editRange, f.pages) === null) {
+      setError(`Page range must be inside 1 to ${f.pages}, for example 1-3.`)
+      return
+    }
+    setBusyId(f.id)
+    try {
+      const ok = await updateOrderSettings({
+        orderId: f.id,
+        copies: editCopies,
+        colorMode: editColor,
+        sides: editSides,
+        pageRange: f.pages > 1 ? editRange.trim() : '',
+        note: editNote.trim(),
+        editedPath: f.edited_path,
+        cardCrops: f.card_crops,
+      })
+      if (!ok) throw new Error('This file changed. Refresh and try again.')
+      setEditSettingsId('')
+      setNotice(`Settings saved for ${f.request_no}.${f.file_index || 1}.`)
+      await refresh()
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setBusyId('')
+    }
+  }
+
+  async function openOwnerImage(f: Order) {
+    setError('')
+    try {
+      setOwnerImgEditor({ orderId: f.id, url: await openFile(f.file_path) })
+    } catch (err) {
+      setError(errorText(err))
+    }
+  }
+
+  async function applyOwnerImage(blob: Blob, _edits: ImageEdits) {
+    const editor = ownerImgEditor
+    if (!editor || !shop) return
+    const f = orders.find((o) => o.id === editor.orderId)
+    if (!f) {
+      setOwnerImgEditor(null)
+      return
+    }
+    setError('')
+    setNotice('')
+    setBusyId(f.id)
+    try {
+      const newPath = `${shop.id}/${crypto.randomUUID()}.jpg`
+      const { error: uploadError } = await supabase.storage
+        .from(BUCKET)
+        .upload(newPath, blob, { contentType: 'image/jpeg', upsert: false })
+      if (uploadError) throw new Error(`Upload failed: ${uploadError.message}`)
+      const ok = await updateOrderSettings({
+        orderId: f.id,
+        copies: f.copies,
+        colorMode: f.color_mode,
+        sides: f.sides,
+        pageRange: f.page_range || '',
+        note: f.note || '',
+        editedPath: newPath,
+        cardCrops: f.card_crops,
+      })
+      if (!ok) {
+        await supabase.storage.from(BUCKET).remove([newPath]).catch(() => {})
+        throw new Error('This file changed. Refresh and try again.')
+      }
+      if (f.edited_path && f.edited_path !== newPath) {
+        await supabase.storage.from(BUCKET).remove([f.edited_path]).catch(() => {})
+      }
+      setOwnerImgEditor(null)
+      setNotice(`Edited image saved for ${f.request_no}.${f.file_index || 1}. Printing will use the edited image.`)
+      await refresh()
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setBusyId('')
+    }
+  }
+
+  async function openOwnerCard(f: Order) {
+    if (!f.card_front_path || !f.card_back_path) {
+      setError('Card photos are missing for this file.')
+      return
+    }
+    setError('')
+    try {
+      const urls = await openFiles([f.card_front_path, f.card_back_path])
+      const frontUrl = urls.get(f.card_front_path)
+      const backUrl = urls.get(f.card_back_path)
+      if (!frontUrl || !backUrl) throw new Error('Could not open the card photos.')
+      setOwnerCardEditor({ orderId: f.id, frontUrl, backUrl, initialCrops: f.card_crops })
+    } catch (err) {
+      setError(errorText(err))
+    }
+  }
+
+  async function applyOwnerCard(blob: Blob, crops: CardCrops) {
+    const editor = ownerCardEditor
+    if (!editor || !shop) return
+    const f = orders.find((o) => o.id === editor.orderId)
+    if (!f) {
+      setOwnerCardEditor(null)
+      return
+    }
+    setError('')
+    setNotice('')
+    setBusyId(f.id)
+    try {
+      const newPath = `${shop.id}/${crypto.randomUUID()}.jpg`
+      const { error: uploadError } = await supabase.storage
+        .from(BUCKET)
+        .upload(newPath, blob, { contentType: 'image/jpeg', upsert: false })
+      if (uploadError) throw new Error(`Upload failed: ${uploadError.message}`)
+      const ok = await updateOrderSettings({
+        orderId: f.id,
+        copies: f.copies,
+        colorMode: f.color_mode,
+        sides: f.sides,
+        pageRange: f.page_range || '',
+        note: f.note || '',
+        editedPath: newPath,
+        cardCrops: crops,
+      })
+      if (!ok) {
+        await supabase.storage.from(BUCKET).remove([newPath]).catch(() => {})
+        throw new Error('This file changed. Refresh and try again.')
+      }
+      if (f.edited_path && f.edited_path !== newPath) {
+        await supabase.storage.from(BUCKET).remove([f.edited_path]).catch(() => {})
+      }
+      setOwnerCardEditor(null)
+      setNotice(`Card page updated for ${f.request_no}.${f.file_index || 1}.`)
+      await refresh()
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setBusyId('')
+    }
+  }
+
   async function onDeny(g: RequestGroup) {
     setError('')
     setNotice('')
@@ -588,7 +792,7 @@ export default function Dashboard() {
       const ok = await denyRequest(g.request_id)
       if (!ok) throw new Error('This request changed. Refresh and try again.')
       for (const t of targets) {
-        await deleteOrderFile(t.id, t.file_path)
+        await deleteOrderFile(t.id, orderStoragePaths(t))
       }
       setNotice(
         targets.length === 1
@@ -615,7 +819,7 @@ export default function Dashboard() {
     try {
       const ok = await denyOrder(f.id)
       if (!ok) throw new Error('This file changed. Refresh and try again.')
-      await deleteOrderFile(f.id, f.file_path)
+      await deleteOrderFile(f.id, orderStoragePaths(f))
       setNotice(`File ${g.request_no}.${f.file_index || 1} denied and the file was removed.`)
       await refresh()
     } catch (err) {
@@ -834,10 +1038,8 @@ export default function Dashboard() {
                       <b>{g.customer_name}</b>
                     </div>
                     <div className="order-meta">
-                      {g.total_pages} {g.total_pages === 1 ? 'page' : 'pages'} · {g.copies}{' '}
-                      {g.copies === 1 ? 'copy' : 'copies'} ·{' '}
-                      {g.color_mode === 'color' ? 'Colour' : 'Black and white'} ·{' '}
-                      {g.sides === 'duplex' ? 'Both sides' : 'One side'}
+                      {g.files.length} {g.files.length === 1 ? 'file' : 'files'} · {g.total_pages}{' '}
+                      {g.total_pages === 1 ? 'page' : 'pages'} total · settings per file below
                     </div>
                     <div className="order-meta">
                       <b className="bill-text">Bill: {money(g.total_bill)}</b>
@@ -858,11 +1060,14 @@ export default function Dashboard() {
                             <span className={`badge ${f.status}`}>{STATUS_LABEL[f.status]}</span>
                           </div>
                           <div className="order-meta">
-                            {f.pages} {f.pages === 1 ? 'page' : 'pages'} · {f.copies}{' '}
-                            {f.copies === 1 ? 'copy' : 'copies'} ·{' '}
-                            {f.color_mode === 'color' ? 'Colour' : 'Black and white'} ·{' '}
-                            {f.sides === 'duplex' ? 'Both sides' : 'One side'}
+                            {fileSettingsText(f)}
+                            {f.edited_path && <> · Edited image</>}
+                            {f.is_card && <> · ID card</>}
                           </div>
+                          {f.page_range && !f.is_card && (
+                            <div className="order-meta">Selected pages: {pageRangeText(f)}</div>
+                          )}
+                          {f.note && <div className="order-meta">Note: {f.note}</div>}
                           <div className="order-actions">
                             {canOpen(f) && (
                               <button
@@ -871,6 +1076,36 @@ export default function Dashboard() {
                                 onClick={() => onOpen(f)}
                               >
                                 Open file
+                              </button>
+                            )}
+                            {f.status === 'waiting' && (
+                              <button
+                                className="btn secondary small-btn"
+                                type="button"
+                                disabled={busy}
+                                onClick={() => (editSettingsId === f.id ? setEditSettingsId('') : startEditSettings(f))}
+                              >
+                                {editSettingsId === f.id ? 'Close settings' : 'Edit settings'}
+                              </button>
+                            )}
+                            {f.status === 'waiting' && f.mime_type.startsWith('image/') && !f.is_card && (
+                              <button
+                                className="btn secondary small-btn"
+                                type="button"
+                                disabled={busy}
+                                onClick={() => openOwnerImage(f)}
+                              >
+                                Edit image
+                              </button>
+                            )}
+                            {f.status === 'waiting' && f.is_card && (
+                              <button
+                                className="btn secondary small-btn"
+                                type="button"
+                                disabled={busy}
+                                onClick={() => openOwnerCard(f)}
+                              >
+                                Adjust card crop
                               </button>
                             )}
                             {g.files.length > 1 && f.status === 'waiting' && (
@@ -894,6 +1129,76 @@ export default function Dashboard() {
                               </>
                             )}
                           </div>
+                          {editSettingsId === f.id && (
+                            <div className="file-settings">
+                              <div className="field">
+                                <label>Copies for this file</label>
+                                <div className="stepper">
+                                  <button type="button" aria-label="Fewer copies" onClick={() => setEditCopies((c) => Math.max(1, c - 1))}>
+                                    −
+                                  </button>
+                                  <span>{editCopies}</span>
+                                  <button type="button" aria-label="More copies" onClick={() => setEditCopies((c) => Math.min(50, c + 1))}>
+                                    +
+                                  </button>
+                                </div>
+                              </div>
+                              <div className="field">
+                                <label>Colour</label>
+                                <div className="seg">
+                                  <button type="button" className={editColor === 'bw' ? 'active' : ''} onClick={() => setEditColor('bw')}>
+                                    Black and white
+                                  </button>
+                                  <button type="button" className={editColor === 'color' ? 'active' : ''} onClick={() => setEditColor('color')}>
+                                    Colour
+                                  </button>
+                                </div>
+                              </div>
+                              <div className="field">
+                                <label>Sides</label>
+                                <div className="seg">
+                                  <button type="button" className={editSides === 'single' ? 'active' : ''} onClick={() => setEditSides('single')}>
+                                    One side
+                                  </button>
+                                  <button type="button" className={editSides === 'duplex' ? 'active' : ''} onClick={() => setEditSides('duplex')}>
+                                    Both sides
+                                  </button>
+                                </div>
+                              </div>
+                              {f.pages > 1 && !f.is_card && (
+                                <div className="field">
+                                  <label htmlFor={`edit-range-${f.id}`}>Pages (all pages, or a range like 1-3)</label>
+                                  <input
+                                    id={`edit-range-${f.id}`}
+                                    type="text"
+                                    value={editRange}
+                                    placeholder={`All pages (1-${f.pages})`}
+                                    maxLength={200}
+                                    onChange={(e) => setEditRange(e.currentTarget.value)}
+                                  />
+                                  <span className="small muted">{f.pages} pages in this file.</span>
+                                </div>
+                              )}
+                              <div className="field">
+                                <label htmlFor={`edit-note-${f.id}`}>Note from the customer</label>
+                                <input
+                                  id={`edit-note-${f.id}`}
+                                  type="text"
+                                  value={editNote}
+                                  maxLength={300}
+                                  onChange={(e) => setEditNote(e.currentTarget.value)}
+                                />
+                              </div>
+                              <div className="order-actions">
+                                <button className="btn small-btn" type="button" disabled={busy} onClick={() => saveEditSettings(f)}>
+                                  Save settings
+                                </button>
+                                <button className="btn secondary small-btn" type="button" onClick={() => setEditSettingsId('')}>
+                                  Cancel
+                                </button>
+                              </div>
+                            </div>
+                          )}
                         </li>
                       ))}
                     </ul>
@@ -958,6 +1263,24 @@ export default function Dashboard() {
           </button>
         </div>
       </div>
+      {ownerImgEditor && (
+        <ImageEditor
+          src={ownerImgEditor.url}
+          title="Edit image before printing"
+          onCancel={() => setOwnerImgEditor(null)}
+          onApply={applyOwnerImage}
+        />
+      )}
+      {ownerCardEditor && (
+        <CardEditor
+          frontSrc={ownerCardEditor.frontUrl}
+          backSrc={ownerCardEditor.backUrl}
+          initialCrops={ownerCardEditor.initialCrops}
+          title="Adjust ID card crop"
+          onCancel={() => setOwnerCardEditor(null)}
+          onApply={applyOwnerCard}
+        />
+      )}
     </main>
   )
 }

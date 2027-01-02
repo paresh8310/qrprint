@@ -43,6 +43,14 @@ export type Order = {
   file_index: number
   rate_used: number | null
   bill_amount: number | null
+  page_range: string | null
+  print_pages: number
+  note: string | null
+  edited_path: string | null
+  is_card: boolean
+  card_front_path: string | null
+  card_back_path: string | null
+  card_crops: { front: { x: number; y: number; w: number; h: number; rotate: number; angle: number }; back: { x: number; y: number; w: number; h: number; rotate: number; angle: number } } | null
 }
 
 export type RequestGroup = {
@@ -157,30 +165,78 @@ export function createOrder(input: {
   })
 }
 
-export function createRequest(input: {
-  shopId: string
-  customerName: string
+export type RequestFileInput = {
+  filePath: string
+  fileName: string
+  mimeType: string
+  pages: number
   copies: number
   colorMode: 'bw' | 'color'
   sides: 'single' | 'duplex'
-  files: Array<{ filePath: string; fileName: string; mimeType: string; pages: number }>
+  pageRange: string
+  note: string
+  editedPath: string | null
+  isCard: boolean
+  cardFrontPath: string | null
+  cardBackPath: string | null
+  cardCrops: unknown
+}
+
+export function createRequest(input: {
+  shopId: string
+  customerName: string
+  files: RequestFileInput[]
   idempotencyKey?: string
 }): Promise<Array<{ id: string; order_no: number; request_id: string; request_no: number; file_index: number; status: OrderStatus; created_at: string; rate_used: number; bill_amount: number }>> {
   return timed('create_request', async () => {
-    const { data, error } = await supabase.rpc('create_request', {
+    const { data, error } = await supabase.rpc('create_request_v2', {
       p_shop_id: input.shopId,
       p_customer_name: input.customerName,
-      p_copies: input.copies,
-      p_color_mode: input.colorMode,
-      p_sides: input.sides,
+      p_copies: input.files.map((f) => f.copies),
+      p_color_modes: input.files.map((f) => f.colorMode),
+      p_sides: input.files.map((f) => f.sides),
       p_file_paths: input.files.map((f) => f.filePath),
       p_file_names: input.files.map((f) => f.fileName),
       p_mime_types: input.files.map((f) => f.mimeType),
       p_pages: input.files.map((f) => f.pages),
+      p_page_ranges: input.files.map((f) => f.pageRange || null),
+      p_notes: input.files.map((f) => f.note || null),
+      p_edited_paths: input.files.map((f) => f.editedPath),
+      p_is_cards: input.files.map((f) => f.isCard),
+      p_card_fronts: input.files.map((f) => f.cardFrontPath),
+      p_card_backs: input.files.map((f) => f.cardBackPath),
+      p_card_crops: input.files.map((f) => f.cardCrops),
       p_idempotency_key: input.idempotencyKey ?? null,
     })
     if (error) throw new Error(rpcError(error))
     return (data ?? []) as Array<{ id: string; order_no: number; request_id: string; request_no: number; file_index: number; status: OrderStatus; created_at: string; rate_used: number; bill_amount: number }>
+  })
+}
+
+// Owner changes per-file settings, note, edited image or card crop before approval.
+export function updateOrderSettings(input: {
+  orderId: string
+  copies: number
+  colorMode: 'bw' | 'color'
+  sides: 'single' | 'duplex'
+  pageRange: string
+  note: string
+  editedPath: string | null
+  cardCrops?: unknown
+}): Promise<boolean> {
+  return timed('update_order_settings', async () => {
+    const { data, error } = await supabase.rpc('update_order_settings', {
+      p_order_id: input.orderId,
+      p_copies: input.copies,
+      p_color_mode: input.colorMode,
+      p_sides: input.sides,
+      p_page_range: input.pageRange || null,
+      p_note: input.note || null,
+      p_edited_path: input.editedPath,
+      p_card_crops: input.cardCrops ?? null,
+    })
+    if (error) throw new Error(rpcError(error))
+    return Boolean(data)
   })
 }
 
@@ -228,6 +284,10 @@ export function getRequest(requestId: string): Promise<Array<{
   file_index: number
   file_name: string
   pages: number
+  print_pages: number
+  page_range: string | null
+  note: string | null
+  is_card: boolean
   status: OrderStatus
   order_id: string
   bill_amount: number | null
@@ -248,6 +308,10 @@ export function getRequest(requestId: string): Promise<Array<{
       file_index: number
       file_name: string
       pages: number
+      print_pages: number
+      page_range: string | null
+      note: string | null
+      is_card: boolean
       status: OrderStatus
       order_id: string
       bill_amount: number | null
@@ -389,10 +453,18 @@ export function openFiles(paths: string[]): Promise<Map<string, string>> {
   })
 }
 
-// Remove the file from storage, then mark the order record.
-export async function deleteOrderFile(orderId: string, filePath: string): Promise<void> {
-  const { error } = await supabase.storage.from(BUCKET).remove([filePath])
-  if (error) return
+// All storage paths that belong to one order (original, edited image, card photos).
+export function orderStoragePaths(o: Pick<Order, 'file_path' | 'edited_path' | 'card_front_path' | 'card_back_path'>): string[] {
+  return [...new Set([o.file_path, o.edited_path, o.card_front_path, o.card_back_path].filter((p): p is string => Boolean(p)))]
+}
+
+// Remove all files of an order from storage, then mark the order record.
+export async function deleteOrderFile(orderId: string, filePaths: string[]): Promise<void> {
+  const paths = [...new Set(filePaths.filter(Boolean))]
+  if (paths.length) {
+    const { error } = await supabase.storage.from(BUCKET).remove(paths)
+    if (error) return
+  }
   await supabase.rpc('mark_file_deleted', { p_order_id: orderId })
 }
 
