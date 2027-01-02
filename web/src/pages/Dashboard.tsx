@@ -1,6 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import QRCode from 'qrcode'
-import * as pdfjs from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { BUCKET, shopLink, supabase } from '../supabase'
 import {
@@ -32,8 +30,6 @@ import { CircuitBreaker } from '../lib/breaker'
 import { parsePageRange, type CardCrops, type ImageEdits } from '../lib/imaging'
 import ImageEditor from '../components/ImageEditor'
 import CardEditor from '../components/CardEditor'
-
-pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
 
 const STATUS_LABEL: Record<OrderStatus, string> = {
   waiting: 'Waiting',
@@ -70,6 +66,19 @@ function money(value: number): string {
 
 function canOpen(o: Order): boolean {
   return !o.file_deleted_at && ['waiting', 'printing', 'failed'].includes(o.status)
+}
+
+function fileMime(o: Order): string {
+  if (o.mime_type) return o.mime_type
+  const name = (o.file_name || '').toLowerCase()
+  if (name.endsWith('.png')) return 'image/png'
+  if (name.endsWith('.jpg') || name.endsWith('.jpeg')) return 'image/jpeg'
+  if (name.endsWith('.pdf')) return 'application/pdf'
+  return ''
+}
+
+function isImageFile(o: Order): boolean {
+  return fileMime(o).startsWith('image/')
 }
 
 function escapeHtml(value: string): string {
@@ -163,6 +172,8 @@ async function pdfPageImages(url: string, pageNumbers?: number[] | null): Promis
   const res = await fetch(url)
   if (!res.ok) throw new Error('Could not load the PDF.')
   const data = await res.arrayBuffer()
+  const pdfjs = await import('pdfjs-dist')
+  pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
   const doc = await pdfjs.getDocument({ data }).promise
   const images: string[] = []
   try {
@@ -334,7 +345,8 @@ export default function Dashboard() {
           window.location.hash = '#/login'
           return
         }
-        const dataUrl = await QRCode.toDataURL(shopLink(s.id), { width: 720, margin: 2 })
+        const { default: QRCode } = await import('qrcode')
+        const dataUrl = await QRCode.toDataURL(shopLink(s.id), { width: 220, margin: 2 })
         const webp = await toWebp(dataUrl)
         if (!alive) return
         setShop(s)
@@ -662,15 +674,62 @@ export default function Dashboard() {
 
   async function openOwnerImage(f: Order) {
     setError('')
-    const path = f.file_path || f.edited_path
-    if (!path) {
-      setError('Image file is missing for this request.')
-      return
-    }
     try {
-      setOwnerImgEditor({ orderId: f.id, url: await openFile(path) })
+      if (isImageFile(f)) {
+        const path = f.file_path || f.edited_path
+        if (!path) {
+          setError('Image file is missing for this request.')
+          return
+        }
+        // Download the file instead of using a signed URL. A blob URL is same-origin,
+        // so the editor canvas is never tainted and saving always works.
+        const { data, error: downloadError } = await supabase.storage.from(BUCKET).download(path)
+        if (downloadError || !data) {
+          throw new Error(downloadError ? downloadError.message : 'Could not open the file.')
+        }
+        setOwnerImgEditor({ orderId: f.id, url: URL.createObjectURL(data) })
+        return
+      }
+      // Scanned PDF page: render the first page to an image so the owner can edit it.
+      if (fileMime(f) === 'application/pdf' && (f.pages || 1) === 1) {
+        const path = f.file_path || f.edited_path
+        if (!path) {
+          setError('PDF file is missing for this request.')
+          return
+        }
+        const url = await openFile(path)
+        const res = await fetch(url)
+        if (!res.ok) throw new Error('Could not load the PDF.')
+        const data = await res.arrayBuffer()
+        const pdfjs = await import('pdfjs-dist')
+        pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
+        const doc = await pdfjs.getDocument({ data }).promise
+        const page = await doc.getPage(1)
+        const base = page.getViewport({ scale: 1 })
+        const scale = Math.min(3, Math.max(2, 2000 / base.width))
+        const viewport = page.getViewport({ scale })
+        const canvas = document.createElement('canvas')
+        canvas.width = Math.floor(viewport.width)
+        canvas.height = Math.floor(viewport.height)
+        const ctx = canvas.getContext('2d')
+        if (!ctx) throw new Error('Could not draw the PDF page.')
+        ctx.fillStyle = '#fff'
+        ctx.fillRect(0, 0, canvas.width, canvas.height)
+        await page.render({ canvasContext: ctx, viewport }).promise
+        await doc.destroy()
+        const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.95))
+        if (!blob) throw new Error('Could not read the PDF page.')
+        setOwnerImgEditor({ orderId: f.id, url: URL.createObjectURL(blob) })
+        return
+      }
+      setError('Editing is only available for images and single-page PDFs.')
     } catch (err) {
-      setError(errorText(err))
+      const msg = errorText(err)
+      if (/not found|400|object/i.test(msg)) {
+        setError('This file is no longer available. It may have been removed.')
+      } else {
+        setError(msg)
+      }
     }
   }
 
@@ -913,93 +972,44 @@ export default function Dashboard() {
 
   return (
     <main className="page">
-      <div className="wrap">
-        <p className="eyebrow">Shop dashboard</p>
-        <h1>{shop.name}</h1>
-        <p className="muted">
-          {[shop.address, shop.city].filter(Boolean).join(', ') || 'Permanent shop link and orders'}
-        </p>
+      <div className="wrap" style={{ maxWidth: 1080 }}>
+        <div className="dash-top">
+          <div>
+            <p className="eyebrow">Shop dashboard</p>
+            <h1>{shop.name}</h1>
+            <p className="muted">
+              {[shop.address, shop.city].filter(Boolean).join(', ') || 'Permanent shop link and orders'}
+            </p>
+          </div>
+          <div className="dash-today">
+            <div className="dash-today-item"><span>Requests</span><b>{today.requests}</b></div>
+            <div className="dash-today-item"><span>Pages</span><b>{today.pages}</b></div>
+            <div className="dash-today-item"><span>Today</span><b>{money(today.bill)}</b></div>
+          </div>
+        </div>
 
         {error && <p className="alert error">{error}</p>}
         {notice && <p className="alert ok">{notice}</p>}
 
-        <section className="card">
-          <h2>Today</h2>
-          <div className="today-strip">
-            <div className="today-item">
-              <span className="today-label">Requests</span>
-              <b className="today-value">{today.requests}</b>
+        <section className="card dash-stats-card">
+          <div className="dash-stats">
+            <div className="stat-card">
+              <span className="stat-icon">📋</span>
+              <b className="stat-value">{today.requests}</b>
+              <span className="stat-label">Requests today</span>
             </div>
-            <div className="today-item">
-              <span className="today-label">Pages</span>
-              <b className="today-value">{today.pages}</b>
+            <div className="stat-card">
+              <span className="stat-icon">📄</span>
+              <b className="stat-value">{today.pages}</b>
+              <span className="stat-label">Pages today</span>
             </div>
-            <div className="today-item">
-              <span className="today-label">Collection</span>
-              <b className="today-value">{money(today.bill)}</b>
+            <div className="stat-card">
+              <span className="stat-icon">💰</span>
+              <b className="stat-value">{money(today.bill)}</b>
+              <span className="stat-label">Collection today</span>
             </div>
           </div>
-          <p className="muted small">Pages and money count when you approve a request.</p>
-        </section>
 
-        <section className="card">
-          <h2>Print rates</h2>
-          <p className="muted">Price per page. Customers see the bill before they send files.</p>
-          <div className="rates-row">
-            <label className="rate-field">
-              <span>Black and white</span>
-              <input
-                type="number"
-                min="0"
-                max="1000"
-                step="0.5"
-                value={rateBw}
-                onChange={(e) => setRateBw(e.currentTarget.value)}
-                inputMode="decimal"
-              />
-            </label>
-            <label className="rate-field">
-              <span>Colour</span>
-              <input
-                type="number"
-                min="0"
-                max="1000"
-                step="0.5"
-                value={rateColor}
-                onChange={(e) => setRateColor(e.currentTarget.value)}
-                inputMode="decimal"
-              />
-            </label>
-            <button className="btn small-btn" type="button" onClick={onSaveRates} disabled={savingRates}>
-              {savingRates ? 'Saving...' : 'Save rates'}
-            </button>
-          </div>
-          {rateError && <p className="alert error">{rateError}</p>}
-        </section>
-
-        <section className="card poster">
-          <h2>Counter QR code</h2>
-          <p className="muted">This QR is permanent. It keeps working when orders change.</p>
-          {qr && (
-            <img
-              className="qr"
-              src={qr}
-              alt={`QR code for ${shop.name}`}
-              width={720}
-              height={720}
-              loading="lazy"
-              decoding="async"
-            />
-          )}
-          <p className="small muted link-text">{link}</p>
-          <div className="row">
-            <a className="btn secondary" href={qr} download={downloadName}>
-              Download QR
-            </a>
-            <button className="btn secondary" type="button" onClick={printQr}>
-              Print QR
-            </button>
-          </div>
         </section>
 
         <section className="card">
@@ -1093,7 +1103,7 @@ export default function Dashboard() {
                                 {editSettingsId === f.id ? 'Close settings' : 'Edit settings'}
                               </button>
                             )}
-                            {f.status === 'waiting' && !!f.mime_type && f.mime_type.startsWith('image/') && !f.is_card && (
+                            {f.status === 'waiting' && isImageFile(f) && !f.is_card && (
                               <button
                                 className="btn secondary small-btn"
                                 type="button"
@@ -1101,6 +1111,16 @@ export default function Dashboard() {
                                 onClick={() => openOwnerImage(f)}
                               >
                                 Edit image
+                              </button>
+                            )}
+                            {f.status === 'waiting' && fileMime(f) === 'application/pdf' && (f.pages || 1) === 1 && !f.is_card && (
+                              <button
+                                className="btn secondary small-btn"
+                                type="button"
+                                disabled={busy}
+                                onClick={() => openOwnerImage(f)}
+                              >
+                                Edit page
                               </button>
                             )}
                             {f.status === 'waiting' && f.is_card && (
@@ -1259,6 +1279,68 @@ export default function Dashboard() {
           )}
         </section>
 
+        <div className="dash-side">
+          <section className="card">
+            <h2>Print rates</h2>
+            <p className="muted">Price per page. Customers see the bill before they send files.</p>
+            <div className="rates-row">
+              <label className="rate-field">
+                <span>Black and white</span>
+                <input
+                  type="number"
+                  min="0"
+                  max="1000"
+                  step="0.5"
+                  value={rateBw}
+                  onChange={(e) => setRateBw(e.currentTarget.value)}
+                  inputMode="decimal"
+                />
+              </label>
+              <label className="rate-field">
+                <span>Colour</span>
+                <input
+                  type="number"
+                  min="0"
+                  max="1000"
+                  step="0.5"
+                  value={rateColor}
+                  onChange={(e) => setRateColor(e.currentTarget.value)}
+                  inputMode="decimal"
+                />
+              </label>
+              <button className="btn small-btn" type="button" onClick={onSaveRates} disabled={savingRates}>
+                {savingRates ? 'Saving...' : 'Save rates'}
+              </button>
+            </div>
+            {rateError && <p className="alert error">{rateError}</p>}
+          </section>
+
+          <section className="card poster">
+            <h2>Counter QR code</h2>
+            <p className="muted">This QR is permanent. It keeps working when orders change.</p>
+            {qr && (
+              <img
+                className="qr"
+                src={qr}
+                alt={`QR code for ${shop.name}`}
+                width={220}
+                height={220}
+                loading="lazy"
+                decoding="async"
+              />
+            )}
+            <p className="small muted link-text">{link}</p>
+            <div className="row">
+              <a className="btn secondary small-btn" href={qr} download={downloadName}>
+                Download QR
+              </a>
+              <button className="btn secondary small-btn" type="button" onClick={printQr}>
+                Print QR
+              </button>
+            </div>
+          </section>
+        </div>
+
         <div className="row">
           <a className="btn secondary" href="#/">
             Home
@@ -1272,8 +1354,14 @@ export default function Dashboard() {
         <ImageEditor
           src={ownerImgEditor.url}
           title="Edit image before printing"
-          onCancel={() => setOwnerImgEditor(null)}
-          onApply={applyOwnerImage}
+          onCancel={() => {
+            try { URL.revokeObjectURL(ownerImgEditor.url) } catch {}
+            setOwnerImgEditor(null)
+          }}
+          onApply={async (blob, edits) => {
+            try { URL.revokeObjectURL(ownerImgEditor.url) } catch {}
+            await applyOwnerImage(blob, edits)
+          }}
         />
       )}
       {ownerCardEditor && (
