@@ -662,8 +662,13 @@ export default function Dashboard() {
 
   async function openOwnerImage(f: Order) {
     setError('')
+    const path = f.file_path || f.edited_path
+    if (!path) {
+      setError('Image file is missing for this request.')
+      return
+    }
     try {
-      setOwnerImgEditor({ orderId: f.id, url: await openFile(f.file_path) })
+      setOwnerImgEditor({ orderId: f.id, url: await openFile(path) })
     } catch (err) {
       setError(errorText(err))
     }
@@ -1088,7 +1093,7 @@ export default function Dashboard() {
                                 {editSettingsId === f.id ? 'Close settings' : 'Edit settings'}
                               </button>
                             )}
-                            {f.status === 'waiting' && f.mime_type.startsWith('image/') && !f.is_card && (
+                            {f.status === 'waiting' && !!f.mime_type && f.mime_type.startsWith('image/') && !f.is_card && (
                               <button
                                 className="btn secondary small-btn"
                                 type="button"
