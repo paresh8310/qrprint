@@ -30,6 +30,7 @@ import { CircuitBreaker } from '../lib/breaker'
 import { parsePageRange, type CardCrops, type ImageEdits } from '../lib/imaging'
 import ImageEditor from '../components/ImageEditor'
 import CardEditor from '../components/CardEditor'
+import { IconClipboard, IconDocument, IconCoin, IconSearch, IconCopy, IconShare, IconDownload, IconPrinter, IconFilter } from '../components/Icons'
 
 const STATUS_LABEL: Record<OrderStatus, string> = {
   waiting: 'Waiting',
@@ -200,29 +201,6 @@ async function pdfPageImages(url: string, pageNumbers?: number[] | null): Promis
   return images
 }
 
-// Convert the generated QR image to WebP when the browser supports it.
-function toWebp(dataUrl: string): Promise<string> {
-  return new Promise((resolve) => {
-    const img = new Image()
-    img.onload = () => {
-      try {
-        const canvas = document.createElement('canvas')
-        canvas.width = img.width
-        canvas.height = img.height
-        const ctx = canvas.getContext('2d')
-        if (!ctx) return resolve(dataUrl)
-        ctx.drawImage(img, 0, 0)
-        const webp = canvas.toDataURL('image/webp', 0.95)
-        resolve(webp.startsWith('data:image/webp') ? webp : dataUrl)
-      } catch {
-        resolve(dataUrl)
-      }
-    }
-    img.onerror = () => resolve(dataUrl)
-    img.src = dataUrl
-  })
-}
-
 const PAGE_SIZE = 10
 
 function wait(ms: number): Promise<void> {
@@ -350,11 +328,10 @@ export default function Dashboard() {
           return
         }
         const { default: QRCode } = await import('qrcode')
-        const dataUrl = await QRCode.toDataURL(shopLink(s.id), { width: 220, margin: 2 })
-        const webp = await toWebp(dataUrl)
+        const dataUrl = await QRCode.toDataURL(shopLink(s.id), { width: 512, margin: 2 })
         if (!alive) return
         setShop(s)
-        setQr(webp)
+        setQr(dataUrl)
         setRateBw(String(s.rate_bw ?? 2))
         setRateColor(String(s.rate_color ?? 5))
       } catch (err) {
@@ -931,6 +908,52 @@ export default function Dashboard() {
     w.document.close()
   }
 
+  async function downloadQr() {
+    if (!shop || !qr) return
+    try {
+      const img = new Image()
+      img.crossOrigin = 'anonymous'
+      await new Promise<void>((resolve, reject) => {
+        img.onload = () => resolve()
+        img.onerror = () => reject(new Error('Could not load QR.'))
+        img.src = qr
+      })
+      const pad = 40
+      const titleHeight = 60
+      const footerHeight = 40
+      const width = img.width + pad * 2
+      const height = img.height + pad * 2 + titleHeight + footerHeight
+      const canvas = document.createElement('canvas')
+      canvas.width = width
+      canvas.height = height
+      const ctx = canvas.getContext('2d')
+      if (!ctx) throw new Error('Could not draw QR.')
+      ctx.fillStyle = '#ffffff'
+      ctx.fillRect(0, 0, width, height)
+      ctx.fillStyle = '#0f172a'
+      ctx.font = 'bold 36px system-ui, -apple-system, sans-serif'
+      ctx.textAlign = 'center'
+      ctx.fillText(shop.name, width / 2, pad + 40)
+      ctx.drawImage(img, pad, pad + titleHeight, img.width, img.height)
+      ctx.font = '16px system-ui, -apple-system, sans-serif'
+      ctx.fillStyle = '#475569'
+      ctx.fillText('Scan to upload and print', width / 2, height - 16)
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
+      if (!blob) throw new Error('Could not create PNG.')
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `${shop.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-qr.png`
+      document.body.appendChild(a)
+      a.click()
+      document.body.removeChild(a)
+      URL.revokeObjectURL(url)
+      setNotice('QR code downloaded as PNG.')
+    } catch (err) {
+      setError(errorText(err))
+    }
+  }
+
   async function signOut() {
     await supabase.auth.signOut()
     window.location.hash = '#/login'
@@ -971,12 +994,10 @@ export default function Dashboard() {
   }
 
   const link = shopLink(shop.id)
-  const qrExt = qr.startsWith('data:image/webp') ? 'webp' : 'png'
-  const downloadName = `${shop.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-qr.${qrExt}`
 
   return (
     <main className="page">
-      <div className="wrap" style={{ maxWidth: 1080 }}>
+      <div className="wrap wrap-wide">
         <div className="dash-top">
           <div>
             <p className="eyebrow">Shop dashboard</p>
@@ -998,17 +1019,17 @@ export default function Dashboard() {
         <section className="card dash-stats-card">
           <div className="dash-stats">
             <div className="stat-card">
-              <span className="stat-icon">📋</span>
+              <span className="stat-icon"><IconClipboard size={22} /></span>
               <b className="stat-value">{today.requests}</b>
               <span className="stat-label">Requests today</span>
             </div>
             <div className="stat-card">
-              <span className="stat-icon">📄</span>
+              <span className="stat-icon"><IconDocument size={22} /></span>
               <b className="stat-value">{today.pages}</b>
               <span className="stat-label">Pages today</span>
             </div>
             <div className="stat-card">
-              <span className="stat-icon">💰</span>
+              <span className="stat-icon"><IconCoin size={22} /></span>
               <b className="stat-value">{money(today.bill)}</b>
               <span className="stat-label">Collection today</span>
             </div>
@@ -1019,6 +1040,9 @@ export default function Dashboard() {
         <section className="card">
           <h2>Requests</h2>
           <p className="muted small">Refreshes by itself every 3 seconds.</p>
+          <p className="muted small" style={{ margin: '0 0 6px', display: 'flex', alignItems: 'center', gap: 4 }}>
+            <IconFilter size={14} /> Filter by status
+          </p>
           <div className="status-filter">
             {['all', 'waiting', 'printing', 'printed', 'denied'].map((s) => (
               <button
@@ -1032,7 +1056,7 @@ export default function Dashboard() {
             ))}
           </div>
           <div className="field" style={{ marginBottom: 10 }}>
-            <label htmlFor="request-search">Search requests</label>
+            <label htmlFor="request-search"><IconSearch size={14} /> Search requests</label>
             <input
               id="request-search"
               type="search"
@@ -1069,7 +1093,7 @@ export default function Dashboard() {
                           setNotice(`Copied request number ${g.request_no}.`)
                         }}
                       >
-                        Copy
+                        <IconCopy size={14} /> Copy
                       </button>
                       <span className={`badge ${status}`}>
                         {groupLabel(status)}
@@ -1377,11 +1401,11 @@ export default function Dashboard() {
             )}
             <p className="small muted link-text">{link}</p>
             <div className="row">
-              <a className="btn secondary small-btn" href={qr} download={downloadName}>
-                Download QR
-              </a>
+              <button className="btn secondary small-btn" type="button" onClick={downloadQr}>
+                <IconDownload size={16} /> Download QR
+              </button>
               <button className="btn secondary small-btn" type="button" onClick={printQr}>
-                Print QR
+                <IconPrinter size={16} /> Print QR
               </button>
             </div>
             <div className="share-row">
@@ -1391,7 +1415,7 @@ export default function Dashboard() {
                 target="_blank"
                 rel="noopener"
               >
-                Share on WhatsApp
+                <IconShare size={16} /> Share on WhatsApp
               </a>
             </div>
           </section>
